@@ -37,6 +37,7 @@ import {
   fetchAdminControls,
   fetchAdminPayments,
   fetchAdminQueue,
+  fetchAdminWeeklyDashboard,
   fetchPixStatus,
   fetchPublicBusinessHours,
   fetchPublicOnlineEntryFee,
@@ -358,12 +359,174 @@ function AdminSubnav({ demo = false }) {
   const historyPath = demo ? "/demo/historico" : "/admin/historico";
   return (
     <nav className="admin-subnav" aria-label="Navegação do proprietário">
+      {!demo && <NavLink to="/admin/dashboard">Dashboard</NavLink>}
       <NavLink to={queuePath} end>
         Fila
       </NavLink>
       {!demo && <NavLink to="/admin/controle">Controle</NavLink>}
       <NavLink to={historyPath}>Histórico</NavLink>
     </nav>
+  );
+}
+
+const weekDayNames = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+function getCurrentBusinessWeek() {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date()).map(({ type, value }) => [type, value])
+  );
+  const todayUtc = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)));
+  const monday = new Date(todayUtc);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  const dateString = (date) => date.toISOString().slice(0, 10);
+  const sundayExclusive = new Date(monday);
+  sundayExclusive.setUTCDate(sundayExclusive.getUTCDate() + 7);
+  return {
+    start: `${dateString(monday)}T00:00:00-03:00`,
+    end: `${dateString(sundayExclusive)}T00:00:00-03:00`,
+    label: `${monday.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" })} – ${new Date(sundayExclusive.getTime() - 86400000).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" })}`,
+  };
+}
+
+function WeeklyDashboard({ email, onSignOut, signOutError }) {
+  const [stats, setStats] = useState(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const week = getCurrentBusinessWeek();
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const [result, savedHours] = await Promise.all([
+          fetchAdminWeeklyDashboard(week),
+          fetchPublicBusinessHours(),
+        ]);
+        if (active) {
+          const completed = Array(7).fill(0);
+          const sources = { online: 0, in_person: 0 };
+          const hours = savedHours.length ? savedHours : businessDays;
+          const openDays = hours.filter((day) => day.is_open && day.opens_at && day.closes_at);
+          const firstHour = openDays.length
+            ? Math.min(...openDays.map((day) => Number(day.opens_at.slice(0, 2))))
+            : 0;
+          const lastHour = openDays.length
+            ? Math.max(...openDays.map((day) => Math.ceil((Number(day.closes_at.slice(0, 2)) * 60 + Number(day.closes_at.slice(3, 5))) / 60) - 1))
+            : -1;
+          const hourly = Array.from({ length: Math.max(0, lastHour - firstHour + 1) }, () => 0);
+          const revenueCents = result.completed.reduce(
+            (sum, entry) => sum + Number(entry.service_price_cents_snapshot || 0),
+            0
+          );
+          result.completed.forEach((entry) => {
+            const date = new Date(entry.completed_at);
+            const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", weekday: "short" }).format(date);
+            const index = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(weekday);
+            if (index >= 0) completed[index] += 1;
+          });
+          result.entries.forEach((entry) => {
+            if (entry.entry_type === "online") sources.online += 1;
+            else if (entry.entry_type === "in_person") sources.in_person += 1;
+            const date = new Date(entry.created_at);
+            const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+              timeZone: "America/Sao_Paulo",
+              weekday: "short",
+              hour: "2-digit",
+              minute: "2-digit",
+              hourCycle: "h23",
+            }).formatToParts(date).map(({ type, value }) => [type, value]));
+            const dayIndex = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(parts.weekday);
+            const dayOfWeek = dayIndex === 6 ? 0 : dayIndex + 1;
+            const schedule = hours.find((day) => Number(day.day_of_week) === dayOfWeek);
+            const minuteOfDay = Number(parts.hour) * 60 + Number(parts.minute);
+            const opensAt = schedule?.opens_at ? Number(schedule.opens_at.slice(0, 2)) * 60 + Number(schedule.opens_at.slice(3, 5)) : null;
+            const closesAt = schedule?.closes_at ? Number(schedule.closes_at.slice(0, 2)) * 60 + Number(schedule.closes_at.slice(3, 5)) : null;
+            if (schedule?.is_open && opensAt !== null && closesAt !== null && minuteOfDay >= opensAt && minuteOfDay < closesAt) {
+              const hourIndex = Number(parts.hour) - firstHour;
+              if (hourly[hourIndex] !== undefined) hourly[hourIndex] += 1;
+            }
+          });
+          setStats({ completed, sources, revenueCents, hourly, firstHour });
+          setError("");
+        }
+      } catch (loadError) {
+        if (active) setError(loadError.message || "Não foi possível carregar o dashboard.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void load();
+    const interval = window.setInterval(load, 60000);
+    return () => { active = false; window.clearInterval(interval); };
+  }, [week.start, week.end]);
+  const completedTotal = stats?.completed.reduce((sum, count) => sum + count, 0) ?? 0;
+  const entryTotal = stats ? stats.sources.online + stats.sources.in_person : 0;
+  const revenueCents = stats?.revenueCents ?? 0;
+  const netRevenueCents = Math.round(revenueCents * 0.99);
+  const maxDaily = Math.max(1, ...(stats?.completed ?? []));
+  const maxHourly = Math.max(1, ...(stats?.hourly ?? []));
+  return (
+    <main className="page weekly-dashboard-page">
+      <AdminSubnav />
+      <div className="admin-heading">
+        <div><span className="overline">ÁREA DO PROPRIETÁRIO · {email}</span><h1>Dashboard semanal</h1><p>Semana de {week.label} · horário de Brasília</p></div>
+        <button type="button" className="secondary-button signout-button" onClick={onSignOut}>Sair</button>
+      </div>
+      {error && <div className="auth-error form-message">{error}</div>}
+      <section className="panel weekly-revenue-panel" aria-label="Arrecadação semanal">
+        <span className="overline">ARRECADAÇÃO NA FILA</span>
+        <div className="weekly-revenue-values">
+          <div className="weekly-revenue-value">
+            <span>Total arrecadado</span>
+            <strong>{loading ? "…" : formatMoney(revenueCents)}</strong>
+            <small>Total dos serviços concluídos nesta semana</small>
+          </div>
+          <div className="weekly-revenue-value is-net">
+            <span>Estimativa após taxa</span>
+            <strong>{loading ? "…" : formatMoney(netRevenueCents)}</strong>
+            <small>Após desconto estimado de 1% do Mercado Pago</small>
+          </div>
+        </div>
+      </section>
+      <div className="weekly-dashboard-grid">
+        <section className="panel weekly-chart-panel">
+          <div className="weekly-panel-heading"><div><span className="overline">ATENDIMENTOS</span><h2>Clientes atendidos por dia</h2></div><strong className="weekly-total">{loading ? "…" : completedTotal}<small>na semana</small></strong></div>
+          <div className="weekly-bars" role="img" aria-label={`Atendimentos concluídos de segunda a domingo: ${weekDayNames.map((day, index) => `${day} ${stats?.completed[index] ?? 0}`).join(", ")}`}>
+            {weekDayNames.map((day, index) => {
+              const count = stats?.completed[index] ?? 0;
+              return <div className="weekly-bar-column" key={day}><span className="weekly-bar-value">{loading ? "" : count}</span><div className="weekly-bar-track"><div className="weekly-bar-fill" style={{ height: `${count ? Math.max(7, (count / maxDaily) * 100) : 0}%` }} /></div><span className="weekly-bar-day">{day}</span></div>;
+            })}
+          </div>
+          <p className="weekly-chart-note">Contabiliza atendimentos concluídos em cada dia.</p>
+        </section>
+        <section className="panel weekly-chart-panel">
+          <div className="weekly-panel-heading"><div><span className="overline">ORIGEM DAS ENTRADAS</span><h2>Como os clientes entraram</h2></div><strong className="weekly-total">{loading ? "…" : entryTotal}<small>na semana</small></strong></div>
+          <div className="weekly-source-list">
+            {[{ key: "online", label: "Online", className: "online" }, { key: "in_person", label: "Presencial", className: "in-person" }].map((source) => {
+              const count = stats?.sources[source.key] ?? 0;
+              const percent = entryTotal ? Math.round((count / entryTotal) * 100) : 0;
+              return <div className="weekly-source-row" key={source.key}><div className="weekly-source-label"><strong>{source.label}</strong><span>{loading ? "…" : `${count} ${count === 1 ? "pessoa" : "pessoas"}`}<small>{loading ? "" : ` · ${percent}%`}</small></span></div><div className="weekly-source-track"><div className={`weekly-source-fill is-${source.className}`} style={{ width: `${percent}%` }} /></div></div>;
+            })}
+          </div>
+          <p className="weekly-chart-note">Novas entradas registradas nesta semana.</p>
+        </section>
+      </div>
+      <section className="panel weekly-chart-panel hourly-chart-panel">
+        <div className="weekly-panel-heading"><div><span className="overline">MOVIMENTO NA FILA</span><h2>Entradas por hora na semana</h2></div><strong className="weekly-total">{loading ? "…" : stats?.hourly.reduce((sum, count) => sum + count, 0) ?? 0}<small>no expediente</small></strong></div>
+        {stats?.hourly.length ? (
+          <div className="hourly-chart-scroll">
+            <div className="hourly-bars" style={{ gridTemplateColumns: `repeat(${stats.hourly.length}, minmax(36px, 1fr))`, minWidth: `max(100%, ${stats.hourly.length * 36}px)` }} role="img" aria-label={`Entradas na fila por hora durante a semana: ${stats.hourly.map((count, index) => `${stats.firstHour + index} horas, ${count} pessoas`).join(", ")}`}>
+              {stats.hourly.map((count, index) => <div className="weekly-bar-column hourly-bar-column" key={stats.firstHour + index}><span className="weekly-bar-value">{loading ? "" : count}</span><div className="weekly-bar-track"><div className="weekly-bar-fill" style={{ height: `${count ? Math.max(7, (count / maxHourly) * 100) : 0}%` }} /></div><span className="weekly-bar-day">{String(stats.firstHour + index).padStart(2, "0")}h</span></div>)}
+            </div>
+          </div>
+        ) : <p className="empty-list">Nenhum horário de atendimento configurado.</p>}
+        <p className="weekly-chart-note">Total de pessoas que entraram na fila em cada hora, somado de segunda a domingo e considerando o expediente de cada dia.</p>
+      </section>
+      {signOutError && <p className="auth-error">{signOutError}</p>}
+    </main>
   );
 }
 
@@ -1701,7 +1864,7 @@ function OwnerLogin({ accessMessage = "" }) {
   );
 }
 
-function AdminArea({ history = false, control = false }) {
+function AdminArea({ history = false, control = false, dashboard = false }) {
   const { user, isAdmin, loading, signOut } = useAuth();
   const [error, setError] = useState("");
   if (loading)
@@ -1730,6 +1893,14 @@ function AdminArea({ history = false, control = false }) {
   if (control)
     return (
       <AdminControlsPage
+        email={user.email}
+        onSignOut={logout}
+        signOutError={error}
+      />
+    );
+  if (dashboard)
+    return (
+      <WeeklyDashboard
         email={user.email}
         onSignOut={logout}
         signOutError={error}
@@ -3235,6 +3406,7 @@ export default function App() {
           <Route path="/fila" element={<QueuePage />} />
           <Route path="/entrar-na-fila" element={<JoinQueue />} />
           <Route path="/admin" element={<AdminArea />} />
+          <Route path="/admin/dashboard" element={<AdminArea dashboard />} />
           <Route path="/admin/historico" element={<AdminArea history />} />
           <Route path="/admin/controle" element={<AdminArea control />} />
           <Route path="/demo/admin" element={<AdminDemo />} />

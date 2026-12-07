@@ -94,6 +94,26 @@ export async function fetchAdminQueue({ history = false } = {}) {
   return entries.map((entry) => ({ ...entry, client: clientsById.get(entry.client_id) ?? null }))
 }
 
+export async function fetchAdminWeeklyDashboard({ start, end }) {
+  const client = requireSupabase()
+  const [entriesResult, completedResult] = await Promise.all([
+    client
+      .from('queue_entries')
+      .select('entry_type,created_at')
+      .gte('created_at', start)
+      .lt('created_at', end),
+    client
+      .from('queue_entries')
+      .select('completed_at,service_price_cents_snapshot')
+      .eq('status', 'completed')
+      .gte('completed_at', start)
+      .lt('completed_at', end),
+  ])
+  if (entriesResult.error) throw entriesResult.error
+  if (completedResult.error) throw completedResult.error
+  return { entries: entriesResult.data ?? [], completed: completedResult.data ?? [] }
+}
+
 export async function fetchAdminPayments() {
   const client = requireSupabase()
   const { data, error } = await client

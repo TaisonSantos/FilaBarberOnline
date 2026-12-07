@@ -2707,6 +2707,184 @@ body {
   color: #fff3e5;
   box-shadow: inset 0 0 0 1px #a96943;
 }
+.weekly-dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.weekly-chart-panel {
+  min-width: 0;
+  padding: clamp(18px, 3vw, 26px);
+}
+.weekly-panel-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.weekly-panel-heading h2 {
+  margin: 5px 0 0;
+  color: #fff0e8;
+  font-size: clamp(17px, 2vw, 21px);
+}
+.weekly-total {
+  display: grid;
+  justify-items: end;
+  color: #f0a16c;
+  font-size: 28px;
+  line-height: 1;
+}
+.weekly-total small {
+  margin-top: 5px;
+  color: #bda89b;
+  font-size: 10px;
+  font-weight: 600;
+}
+.weekly-bars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  align-items: end;
+  gap: clamp(6px, 1.7vw, 16px);
+  height: 210px;
+  margin-top: 24px;
+  padding: 0 4px;
+}
+.weekly-bar-column {
+  display: grid;
+  grid-template-rows: 20px minmax(0, 1fr) 24px;
+  justify-items: center;
+  align-items: end;
+  height: 100%;
+}
+.weekly-bar-value {
+  align-self: center;
+  color: #f5dfce;
+  font-size: 12px;
+  font-weight: 700;
+}
+.weekly-bar-track {
+  display: flex;
+  align-items: end;
+  width: min(100%, 42px);
+  height: 100%;
+  overflow: hidden;
+  border-radius: 7px 7px 3px 3px;
+  background: #2a1c14;
+}
+.weekly-bar-fill {
+  width: 100%;
+  border-radius: 7px 7px 3px 3px;
+  background: linear-gradient(180deg, #f2ae77, #a85c36);
+  transition: height .25s ease;
+}
+.weekly-bar-day {
+  align-self: end;
+  color: #c4b0a4;
+  font-size: 11px;
+  font-weight: 700;
+}
+.weekly-chart-note {
+  margin: 14px 0 0;
+  color: #ac988c;
+  font-size: 11px;
+}
+.hourly-chart-panel { margin-top: 14px; }
+.hourly-chart-scroll { overflow-x: auto; padding: 0 2px 6px; scrollbar-width: thin; }
+.hourly-bars {
+  display: grid;
+  align-items: end;
+  gap: 8px;
+  height: 210px;
+  margin-top: 24px;
+}
+.hourly-bar-column .weekly-bar-track { width: min(100%, 44px); }
+.weekly-source-list {
+  display: grid;
+  gap: 26px;
+  margin-top: 42px;
+}
+.weekly-source-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 9px;
+  color: #f5e8de;
+  font-size: 13px;
+}
+.weekly-source-label > span {
+  color: #d8c4b7;
+  font-variant-numeric: tabular-nums;
+}
+.weekly-source-label small {
+  color: #b39d90;
+}
+.weekly-source-track {
+  height: 13px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #2a1c14;
+}
+.weekly-source-fill {
+  height: 100%;
+  border-radius: inherit;
+  transition: width .25s ease;
+}
+.weekly-source-fill.is-online { background: linear-gradient(90deg, #58c88a, #9de5b5); }
+.weekly-source-fill.is-in-person { background: linear-gradient(90deg, #bb8052, #f0bd83); }
+.weekly-revenue-panel {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 20px 24px;
+}
+.weekly-revenue-values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+.weekly-revenue-value {
+  display: grid;
+  grid-template-rows: auto auto minmax(32px, auto);
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding-right: 20px;
+}
+.weekly-revenue-value + .weekly-revenue-value {
+  padding-right: 0;
+  padding-left: 24px;
+  border-left: 1px solid #493126;
+}
+.weekly-revenue-value > span {
+  color: #d8c4b7;
+  font-size: 12px;
+  font-weight: 700;
+}
+.weekly-revenue-value > strong {
+  display: block;
+  color: #f3b17a;
+  font-size: clamp(25px, 4vw, 34px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.weekly-revenue-value > small {
+  color: #bda89b;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.weekly-revenue-value.is-net > strong { color: #91d6a6; }
+@media (max-width: 700px) {
+  .weekly-dashboard-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .weekly-revenue-panel { gap: 10px; margin-top: 10px; padding: 16px; }
+  .weekly-revenue-values { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .weekly-revenue-value { padding: 0; }
+  .weekly-revenue-value + .weekly-revenue-value { padding: 12px 0 0; border-top: 1px solid #493126; border-left: 0; }
+  .weekly-bars { height: 190px; }
+  .hourly-bars { height: 180px; gap: 6px; }
+  .hourly-chart-panel { margin-top: 10px; }
+  .weekly-source-list { margin-top: 28px; }
+}
 @media (max-width: 600px) {
   .hero-secondary {
     min-height: 42px;
