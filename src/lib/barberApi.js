@@ -52,7 +52,7 @@ export async function saveAdminControls({ hours, services }) {
 
 export async function fetchPublicQueue() {
   const client = requireSupabase()
-  const { data, error } = await client.rpc('get_public_queue')
+  const { data, error } = await client.rpc('get_public_queue_with_source')
   if (error) throw error
   return data ?? []
 }
@@ -64,6 +64,13 @@ export async function fetchPublicOnlineEntryFee() {
   return Number(data)
 }
 
+export async function fetchPublicOnlineEntryMode() {
+  const client = requireSupabase()
+  const { data, error } = await client.rpc('get_public_online_entry_mode')
+  if (error) throw error
+  return Boolean(data)
+}
+
 export async function saveOnlineEntryFee(entryFeeCents) {
   const client = requireSupabase()
   const { data, error } = await client.rpc('admin_save_online_entry_fee', {
@@ -71,6 +78,15 @@ export async function saveOnlineEntryFee(entryFeeCents) {
   })
   if (error) throw error
   return Number(data)
+}
+
+export async function saveOnlineEntryMode(chargeServicePrice) {
+  const client = requireSupabase()
+  const { data, error } = await client.rpc('admin_save_online_entry_mode', {
+    p_charge_service_price: chargeServicePrice,
+  })
+  if (error) throw error
+  return Boolean(data)
 }
 
 export async function fetchAdminQueue({ history = false } = {}) {
@@ -150,6 +166,16 @@ export async function removeQueueEntry(queueEntryId) {
   const client = requireSupabase()
   const { data, error } = await client.rpc('admin_remove_queue_entry', {
     p_queue_entry_id: queueEntryId,
+  })
+  if (error) throwQueueOperationError(error)
+  return data
+}
+
+export async function reorderWaitingQueue(queueEntryId, beforeQueueEntryId) {
+  const client = requireSupabase()
+  const { data, error } = await client.rpc('admin_reorder_waiting_queue', {
+    p_queue_entry_id: queueEntryId,
+    p_before_queue_entry_id: beforeQueueEntryId,
   })
   if (error) throwQueueOperationError(error)
   return data

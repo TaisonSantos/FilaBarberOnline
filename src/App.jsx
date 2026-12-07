@@ -20,6 +20,7 @@ import {
   Check,
   Clock3,
   Copy,
+  GripVertical,
   MessageCircle,
   Phone,
   Radio,
@@ -41,11 +42,14 @@ import {
   fetchPixStatus,
   fetchPublicBusinessHours,
   fetchPublicOnlineEntryFee,
+  fetchPublicOnlineEntryMode,
   fetchPublicQueue,
   finishCurrentService,
   removeQueueEntry,
+  reorderWaitingQueue,
   saveAdminControls,
   saveOnlineEntryFee,
+  saveOnlineEntryMode,
   startNextService,
   subscribeToPublicQueue,
 } from "./lib/barberApi";
@@ -169,6 +173,7 @@ const samplePublicQueue = [
     status: "serving",
     display_name: "João Silva",
     service_name: "Cabelo + barba",
+    entry_type: "in_person",
     started_at: Date.now() - 16 * 60000,
   },
   {
@@ -176,6 +181,7 @@ const samplePublicQueue = [
     status: "waiting",
     display_name: "Carlos Souza",
     service_name: "Cabelo",
+    entry_type: "in_person",
     position: 1,
     people_ahead: 1,
     estimated_wait_minutes: 14,
@@ -185,6 +191,7 @@ const samplePublicQueue = [
     status: "waiting",
     display_name: "Marcos Santos",
     service_name: "Cabelo + barba + sobrancelha",
+    entry_type: "online",
     position: 2,
     people_ahead: 2,
     estimated_wait_minutes: 39,
@@ -342,7 +349,7 @@ function Header() {
           <Scissors size={17} />
         </span>
         <span>
-          SC <em>BARBER</em>
+          TMS <em>BARBER</em>
         </span>
       </Link>
       <nav>
@@ -588,12 +595,12 @@ function BarberHero() {
           </Link>
         </div>
       </div>
-      <div className="hero-logo-stage" aria-label="Logo SC Barber">
+      <div className="hero-logo-stage" aria-label="Logo TMS Barber">
         <div className="hero-logo-emblem">
           <span className="hero-logo-scissors">
             <Scissors size={30} />
           </span>
-          <strong className="hero-logo-sc">SC</strong>
+          <strong className="hero-logo-sc">TMS</strong>
           <strong className="hero-logo-barber">BARBER</strong>
           <span className="hero-logo-rule" />
           <small>BARBEARIA · ESTILO</small>
@@ -889,6 +896,9 @@ function LivePublicQueue() {
                   ? "VOCÊ ESTÁ SENDO ATENDIDO"
                   : "AGORA CORTANDO"}
               </span>
+              <span className={`entry-origin-tag ${current.entry_type === "in_person" ? "is-in-person" : "is-online"}`}>
+                {current.entry_type === "in_person" ? "PRESENCIAL" : "ONLINE"}
+              </span>
               {current.started_at && (
                 <div className="current-live-timing">
                   <span className="current-start">
@@ -944,6 +954,9 @@ function LivePublicQueue() {
                       {index === 0 && <span className="next-tag">PRÓXIMO</span>}
                     </strong>
                     <span>{person.service_name}</span>
+                    <span className={`entry-origin-tag ${person.entry_type === "in_person" ? "is-in-person" : "is-online"}`}>
+                      {person.entry_type === "in_person" ? "PRESENCIAL" : "ONLINE"}
+                    </span>
                   </div>
                   <div className="public-ahead">
                     <strong>{formatWait(person.estimated_wait_minutes)}</strong>
@@ -1019,6 +1032,9 @@ function JoinQueue() {
   const [businessHoursLoading, setBusinessHoursLoading] = useState(
     isSupabaseConfigured
   );
+  const [queueStatusReady, setQueueStatusReady] = useState(!isSupabaseConfigured);
+  const [hasActiveCut, setHasActiveCut] = useState(false);
+  const [queueStatusError, setQueueStatusError] = useState(false);
   const [businessClock, setBusinessClock] = useState(() => new Date());
   const [selected, setSelected] = useState("");
   const [missingField, setMissingField] = useState("");
@@ -1034,6 +1050,9 @@ function JoinQueue() {
   const [termsOpen, setTermsOpen] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [onlineEntryFeeCents, setOnlineEntryFeeCents] = useState(100);
+  const [chargeServicePriceAtEntry, setChargeServicePriceAtEntry] = useState(false);
+  const [onlineSettingsReady, setOnlineSettingsReady] = useState(!isSupabaseConfigured);
+  const [onlineSettingsError, setOnlineSettingsError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState("");
   const [copied, setCopied] = useState(false);
@@ -1041,6 +1060,32 @@ function JoinQueue() {
     if (!isSupabaseConfigured) return undefined;
     const timer = window.setInterval(() => setBusinessClock(new Date()), 15000);
     return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (!isSupabaseConfigured) return undefined;
+    let active = true;
+    const refreshQueueStatus = async () => {
+      try {
+        const currentQueue = await fetchPublicQueue();
+        if (!active) return;
+        setHasActiveCut(currentQueue.some((entry) => entry.status === "serving"));
+        setQueueStatusError(false);
+      } catch {
+        if (!active) return;
+        setHasActiveCut(false);
+        setQueueStatusError(true);
+      } finally {
+        if (active) setQueueStatusReady(true);
+      }
+    };
+    void refreshQueueStatus();
+    const unsubscribe = subscribeToPublicQueue(() => void refreshQueueStatus());
+    const timer = window.setInterval(() => void refreshQueueStatus(), 12000);
+    return () => {
+      active = false;
+      unsubscribe();
+      window.clearInterval(timer);
+    };
   }, []);
   useEffect(() => {
     if (!termsOpen) return undefined;
@@ -1101,9 +1146,10 @@ function JoinQueue() {
     Promise.all([
       fetchActiveServices(),
       fetchPublicOnlineEntryFee(),
+      fetchPublicOnlineEntryMode(),
       fetchPublicBusinessHours(),
     ])
-      .then(([items, feeCents, hours]) => {
+      .then(([items, feeCents, chargeServicePrice, hours]) => {
         if (!active) return;
         const mapped = items.map((item) => ({
           id: item.id,
@@ -1114,11 +1160,16 @@ function JoinQueue() {
         setServiceOptions(mapped);
         setSelected("");
         setBusinessHours(hours);
+        setChargeServicePriceAtEntry(chargeServicePrice);
+        setOnlineSettingsReady(true);
         if (Number.isInteger(feeCents) && feeCents > 0)
           setOnlineEntryFeeCents(feeCents);
       })
       .catch((loadError) => {
-        if (active) setMessage(loadError.message);
+        if (active) {
+          setOnlineSettingsError(true);
+          setMessage(loadError.message);
+        }
       })
       .finally(() => {
         if (active) {
@@ -1218,6 +1269,21 @@ function JoinQueue() {
       );
       return;
     }
+    if (
+      isSupabaseConfigured &&
+      (!queueStatusReady || queueStatusError || !hasActiveCut)
+    ) {
+      setMessage(
+        queueStatusError
+          ? "Não foi possível confirmar se há um atendimento em andamento. Tente novamente em instantes."
+          : "A entrada online só fica disponível enquanto houver alguém cortando."
+      );
+      return;
+    }
+    if (isSupabaseConfigured && !onlineSettingsReady) {
+      setMessage("Não foi possível carregar as opções de cobrança. Atualize a página e tente novamente.");
+      return;
+    }
     const normalizedPhone = phone.replace(/\D/g, "");
     const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
     const missing = [
@@ -1303,6 +1369,26 @@ function JoinQueue() {
       );
       return;
     }
+    try {
+      const currentQueue = await fetchPublicQueue();
+      if (!currentQueue.some((entry) => entry.status === "serving")) {
+        setHasActiveCut(false);
+        setTermsOpen(false);
+        setMessage(
+          "A entrada online só fica disponível enquanto houver alguém cortando."
+        );
+        return;
+      }
+      setHasActiveCut(true);
+      setQueueStatusError(false);
+    } catch {
+      setQueueStatusError(true);
+      setTermsOpen(false);
+      setMessage(
+        "Não foi possível confirmar se há um atendimento em andamento. Tente novamente em instantes."
+      );
+      return;
+    }
     const service = serviceOptions.find((item) => item.name === selected);
     if (!service?.id) {
       setTermsOpen(false);
@@ -1312,6 +1398,14 @@ function JoinQueue() {
         servicePickerRef.current?.querySelector('input[type="radio"]')?.focus();
         servicePickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       });
+      return;
+    }
+    if (
+      chargeServicePriceAtEntry &&
+      (!Number.isInteger(service.price_cents) || service.price_cents < 1)
+    ) {
+      setTermsOpen(false);
+      setMessage("Este serviço não tem um preço válido para a cobrança na entrada.");
       return;
     }
     setSubmitting(true);
@@ -1385,6 +1479,12 @@ function JoinQueue() {
   const todaysHours = businessHours?.find(
     (day) => Number(day.day_of_week) === dayOfWeek
   );
+  const selectedService = serviceOptions.find((item) => item.name === selected);
+  const displayedEntryFeeCents = chargeServicePriceAtEntry
+    ? selectedService
+      ? Number(selectedService.price_cents ?? 0)
+      : null
+    : onlineEntryFeeCents;
   const opensAt = todaysHours?.opens_at
     ? Number(todaysHours.opens_at.slice(0, 2)) * 60 +
       Number(todaysHours.opens_at.slice(3, 5))
@@ -1572,9 +1672,15 @@ function JoinQueue() {
           </div>
           <div className="entry-fee">
             <span>Entrada online</span>
-            <strong>{formatMoney(onlineEntryFeeCents)}</strong>
+            <strong>
+              {displayedEntryFeeCents == null
+                ? "Selecione um serviço"
+                : formatMoney(displayedEntryFeeCents)}
+            </strong>
             <small>
-              Será descontada do valor final.{" "}
+              {chargeServicePriceAtEntry
+                ? "Corresponde ao preço do serviço selecionado e será descontada do valor final. "
+                : "Valor fixo, descontado do valor final. "}
               {isSupabaseConfigured
                 ? "A vaga só será criada após confirmação do pagamento."
                 : "Na prévia, nenhum pagamento é processado."}
@@ -1593,22 +1699,44 @@ function JoinQueue() {
                 : "Barbearia fechada hoje. Não é possível entrar na fila online."}
             </p>
           )}
+          {isSupabaseConfigured && queueStatusReady && !queueStatusError && !hasActiveCut && (
+            <p className="entry-hours-status is-closed" role="status">
+              A entrada online fica disponível quando o proprietário iniciar um atendimento.
+            </p>
+          )}
+          {isSupabaseConfigured && queueStatusError && (
+            <p className="entry-hours-status is-closed" role="status">
+              Não foi possível confirmar se há alguém cortando. A entrada online está bloqueada.
+            </p>
+          )}
           <button
             type="submit"
             className="primary-button"
             disabled={
               submitting ||
               servicesLoading ||
+              (isSupabaseConfigured && !onlineSettingsReady) ||
               (isSupabaseConfigured && (businessHoursLoading || !isBusinessOpen)) ||
+              (isSupabaseConfigured && (!queueStatusReady || queueStatusError || !hasActiveCut)) ||
               payment?.status === "paid"
             }
           >
             {servicesLoading
               ? "Carregando serviços…"
+              : isSupabaseConfigured && !onlineSettingsReady
+              ? onlineSettingsError
+                ? "Cobrança indisponível"
+                : "Carregando cobrança…"
               : businessHoursLoading
               ? "Verificando horário…"
               : isSupabaseConfigured && !isBusinessOpen
               ? "Fila online fechada"
+              : isSupabaseConfigured && !queueStatusReady
+              ? "Verificando atendimento…"
+              : isSupabaseConfigured && queueStatusError
+              ? "Verificação indisponível"
+              : isSupabaseConfigured && !hasActiveCut
+              ? "Aguardando atendimento iniciar"
               : submitting
               ? "Preparando Pix…"
               : isSupabaseConfigured
@@ -1634,7 +1762,7 @@ function JoinQueue() {
               payment.status !== "refunded" && (
                 <>
                   <strong className="pix-amount">
-                    {formatMoney(payment.amountCents ?? onlineEntryFeeCents)}
+                    {formatMoney(payment.amountCents ?? displayedEntryFeeCents ?? onlineEntryFeeCents)}
                   </strong>
                   {payment.qrCodeBase64 && (
                     <img
@@ -1710,7 +1838,11 @@ function JoinQueue() {
             </h2>
             <div className="queue-terms-copy" id="queue-terms-description">
               <p>
-                A entrada online de <strong>{formatMoney(onlineEntryFeeCents)}</strong> será abatida do valor final do serviço. Ela não representa o pagamento integral do corte.
+                {chargeServicePriceAtEntry ? (
+                  <>A entrada online de <strong>{formatMoney(displayedEntryFeeCents)}</strong> corresponde ao preço cadastrado do serviço escolhido e será abatida integralmente desse serviço.</>
+                ) : (
+                  <>A entrada online de <strong>{formatMoney(displayedEntryFeeCents)}</strong> será abatida do valor final do serviço.</>
+                )}
               </p>
               <p>
                 Devo estar presente na barbearia quando minha vez for chamada. Se eu não estiver, perderei minha vez e o valor da entrada não será reembolsado, exceto quando a legislação aplicável determinar o contrário.
@@ -1920,16 +2052,22 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
   const [hours, setHours] = useState(businessDays);
   const [serviceItems, setServiceItems] = useState([]);
   const [onlineEntryFee, setOnlineEntryFee] = useState("1.00");
+  const [chargeServicePriceAtEntry, setChargeServicePriceAtEntry] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingEntryFee, setSavingEntryFee] = useState(false);
+  const [savingEntryMode, setSavingEntryMode] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchAdminControls(), fetchPublicOnlineEntryFee()])
-      .then(([result, feeCents]) => {
+    Promise.all([
+      fetchAdminControls(),
+      fetchPublicOnlineEntryFee(),
+      fetchPublicOnlineEntryMode(),
+    ])
+      .then(([result, feeCents, chargeServicePrice]) => {
         if (!active) return;
         const savedHours = new Map(
           (result?.hours ?? []).map((day) => [Number(day.day_of_week), day])
@@ -1948,6 +2086,7 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
         );
         if (Number.isInteger(feeCents) && feeCents > 0)
           setOnlineEntryFee((feeCents / 100).toFixed(2));
+        setChargeServicePriceAtEntry(chargeServicePrice);
       })
       .catch((loadError) => {
         if (active)
@@ -1996,6 +2135,24 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
       );
     } finally {
       setSavingEntryFee(false);
+    }
+  };
+  const saveEntryMode = async () => {
+    setError("");
+    setNotice("");
+    setSavingEntryMode(true);
+    try {
+      const savedMode = await saveOnlineEntryMode(chargeServicePriceAtEntry);
+      setChargeServicePriceAtEntry(savedMode);
+      setNotice(
+        savedMode
+          ? "Cobrança pelo preço do serviço ativada para novas entradas."
+          : "Cobrança pelo preço do serviço desativada. Novas entradas usarão o valor fixo."
+      );
+    } catch (saveError) {
+      setError(saveError.message || "Não foi possível salvar a opção de cobrança.");
+    } finally {
+      setSavingEntryMode(false);
     }
   };
   const save = async (event) => {
@@ -2165,8 +2322,23 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
               </div>
               <p>O valor é cobrado via Pix e só vale para novos pagamentos.</p>
             </div>
+            <label className="control-entry-mode-toggle">
+              <input
+                type="checkbox"
+                checked={chargeServicePriceAtEntry}
+                onChange={(event) =>
+                  setChargeServicePriceAtEntry(event.target.checked)
+                }
+              />
+              <span>
+                <strong>Cobrar na entrada o preço do serviço selecionado</strong>
+                <small>
+                  Desativada, a fila online cobra apenas o valor fixo configurado abaixo.
+                </small>
+              </span>
+            </label>
             <label className="entry-fee-setting">
-              Valor da entrada (R$)
+              Valor fixo da entrada (R$)
               <input
                 type="number"
                 min="0.01"
@@ -2187,6 +2359,14 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
             >
               {savingEntryFee ? "Salvando…" : "Salvar valor da entrada"}
             </button>
+            <button
+              type="button"
+              className="secondary-button control-save"
+              onClick={() => void saveEntryMode()}
+              disabled={savingEntryMode}
+            >
+              {savingEntryMode ? "Salvando opção…" : "Salvar opção de cobrança"}
+            </button>
           </section>
           <section className="panel control-panel">
             <div className="control-section-heading">
@@ -2194,7 +2374,9 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
                 <span className="overline">CATÁLOGO</span>
                 <h2>Serviços e duração</h2>
               </div>
-              <p>A duração define a estimativa para quem está aguardando.</p>
+              <p>
+                O preço não altera o valor fixo da entrada. Para cobrar o preço do serviço no Pix, ative a opção acima.
+              </p>
             </div>
             <div className="control-service-list">
               {serviceItems.map((service, index) => (
@@ -2470,6 +2652,8 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [draggingEntryId, setDraggingEntryId] = useState(null);
+  const [dropTargetEntryId, setDropTargetEntryId] = useState(null);
   const refresh = async () => {
     try {
       const [entries, activeServices, latestPayments] = await Promise.all([
@@ -2536,6 +2720,72 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
       setError(actionError.message || "Não foi possível concluir a operação.");
     } finally {
       setBusy(false);
+    }
+  };
+  const moveEntryBefore = (entryId, beforeEntryId) => {
+    if (!entryId || entryId === beforeEntryId) return;
+    void perform(() => reorderWaitingQueue(entryId, beforeEntryId));
+  };
+  const getQueueDropTargetAtPoint = (clientX, clientY) => {
+    const element = document.elementFromPoint(clientX, clientY);
+    return {
+      row: element?.closest("[data-queue-entry-id]"),
+      append: Boolean(element?.closest("[data-queue-append-target]")),
+    };
+  };
+  const beginQueueDrag = (event, entryId) => {
+    if (busy || loading || history) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDraggingEntryId(entryId);
+    setDropTargetEntryId(entryId);
+  };
+  const updateQueueDrag = (event) => {
+    if (!draggingEntryId) return;
+    const { row, append } = getQueueDropTargetAtPoint(
+      event.clientX,
+      event.clientY
+    );
+    const targetId = row?.dataset.queueEntryId;
+    setDropTargetEntryId(
+      targetId &&
+        targetId !== draggingEntryId &&
+        waiting.some((entry) => entry.id === targetId)
+        ? targetId
+        : append
+          ? "__queue_append__"
+          : null
+    );
+  };
+  const finishQueueDrag = (event) => {
+    if (!draggingEntryId) return;
+    const movingId = draggingEntryId;
+    const { row, append } = getQueueDropTargetAtPoint(
+      event.clientX,
+      event.clientY
+    );
+    const targetId = row?.dataset.queueEntryId;
+    setDraggingEntryId(null);
+    setDropTargetEntryId(null);
+    if (targetId && targetId !== movingId) {
+      moveEntryBefore(movingId, targetId);
+    } else if (append) {
+      moveEntryBefore(movingId, null);
+    }
+  };
+  const cancelQueueDrag = () => {
+    setDraggingEntryId(null);
+    setDropTargetEntryId(null);
+  };
+  const handleQueueDragKeyDown = (event, entryId) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const index = waiting.findIndex((entry) => entry.id === entryId);
+    if (index < 0) return;
+    if (event.key === "ArrowUp" && index > 0) {
+      moveEntryBefore(entryId, waiting[index - 1].id);
+    } else if (event.key === "ArrowDown" && index < waiting.length - 1) {
+      moveEntryBefore(entryId, waiting[index + 2]?.id ?? null);
     }
   };
   if (history) {
@@ -2739,6 +2989,9 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
                 <span className="overline">EM ATENDIMENTO</span>
                 <span className="state-pill">Cortando</span>
                 <h2>{active.client?.name}</h2>
+                <span className={`entry-origin-tag admin-summary-origin ${active.entry_type === "in_person" ? "is-in-person" : "is-online"}`}>
+                  {active.entry_type === "in_person" ? "PRESENCIAL" : "ONLINE"}
+                </span>
                 <p>
                   {active.service_name_snapshot} ·{" "}
                   {active.service_duration_minutes_snapshot} min
@@ -2761,6 +3014,9 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
             {waiting[0] ? (
               <>
                 <h2>{waiting[0].client?.name}</h2>
+                <span className={`entry-origin-tag admin-summary-origin ${waiting[0].entry_type === "in_person" ? "is-in-person" : "is-online"}`}>
+                  {waiting[0].entry_type === "in_person" ? "PRESENCIAL" : "ONLINE"}
+                </span>
                 <p>
                   {waiting[0].service_name_snapshot} · posição {active ? 2 : 1}{" "}
                   · {active ? "1 pessoa" : "0 pessoas"} na frente
@@ -2778,6 +3034,11 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
               <h3>CLIENTES NA FILA</h3>
               <span>{waiting.length} aguardando</span>
             </div>
+            {waiting.length > 1 && (
+              <p className="queue-reorder-hint">
+                Segure o ícone e arraste para reorganizar a fila.
+              </p>
+            )}
             {waiting.map((entry, index) => {
               const peopleAhead = index + (active ? 1 : 0);
               const position = index + (active ? 2 : 1);
@@ -2795,22 +3056,40 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
                 <div
                   className={`admin-person-row ${
                     index === 0 ? "admin-next-row" : ""
+                  }${entry.entry_type === "online" ? " is-online-entry" : ""}${draggingEntryId === entry.id ? " is-dragging" : ""}${
+                    dropTargetEntryId === entry.id ? " is-drop-target" : ""
                   }`}
                   key={entry.id}
+                  data-queue-entry-id={entry.id}
                 >
                   <div className="admin-person-main">
+                    <button
+                      className="queue-drag-handle"
+                      type="button"
+                      aria-label={`Reordenar ${clientName} na fila`}
+                      aria-keyshortcuts="ArrowUp ArrowDown"
+                      title="Segure e arraste para mudar a posição. Use as setas do teclado para mover."
+                      disabled={busy || loading || waiting.length < 2}
+                      onPointerDown={(event) => beginQueueDrag(event, entry.id)}
+                      onPointerMove={updateQueueDrag}
+                      onPointerUp={finishQueueDrag}
+                      onPointerCancel={cancelQueueDrag}
+                      onKeyDown={(event) => handleQueueDragKeyDown(event, entry.id)}
+                    >
+                      <GripVertical size={18} aria-hidden="true" />
+                    </button>
                     <span className="admin-position">
                       {position}
                     </span>
                     <div>
                       <div className="admin-client-name">
                         <strong>{clientName}</strong>
+                        <span className={`entry-origin-tag admin-origin-tag ${entry.entry_type === "in_person" ? "is-in-person" : "is-online"}`}>
+                          {entry.entry_type === "in_person" ? "PRESENCIAL" : "ONLINE"}
+                        </span>
                       </div>
                       <span>
-                        {entry.service_name_snapshot} ·{" "}
-                        {entry.entry_type === "in_person"
-                          ? "Presencial"
-                          : "Online"}
+                        {entry.service_name_snapshot}
                       </span>
                       <small>
                         Telefone: {entry.client?.phone} · {peopleAhead}{" "}
@@ -2861,6 +3140,16 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
                 </div>
               );
             })}
+            {draggingEntryId && waiting.length > 1 && (
+              <div
+                className={`queue-append-dropzone${
+                  dropTargetEntryId === "__queue_append__" ? " is-drop-target" : ""
+                }`}
+                data-queue-append-target="true"
+              >
+                Solte aqui para colocar no fim
+              </div>
+            )}
             {!waiting.length && !loading && (
               <p className="empty-list">A fila está vazia.</p>
             )}

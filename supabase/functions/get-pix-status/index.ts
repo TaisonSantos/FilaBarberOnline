@@ -2,9 +2,11 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const developmentOrigin = 'http://localhost:5173'
 const productionOrigin = 'https://fila-barber-online.vercel.app'
+const customProductionOrigin = 'https://fila.tailson.dev'
 const allowedOrigins = new Set([
   developmentOrigin,
   productionOrigin,
+  customProductionOrigin,
   ...(Deno.env.get('FRONTEND_ORIGINS') ?? '').split(',').map((value) => value.trim()).filter(Boolean),
 ])
 const getCorsHeaders = (origin: string | null) => ({

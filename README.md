@@ -10,6 +10,7 @@ Aplicação web para acompanhar a fila de uma barbearia, solicitar entrada onlin
 - Acompanhar atualizações da fila em tempo real, com atualização periódica como apoio.
 - Consultar os serviços disponíveis, seus preços e horários de funcionamento.
 - Solicitar entrada online informando nome, telefone, serviço e e-mail, aceitar os termos e pagar a entrada por Pix via Mercado Pago.
+- Gerar ou retomar um Pix somente enquanto houver um atendimento em andamento; a disponibilidade também é validada no backend.
 - Ver o QR Code, o código Pix copia e cola e o link de pagamento; consultar o estado do pagamento. A entrada só aparece na fila depois da confirmação válida do Mercado Pago.
 - Ver na fila pública apenas o primeiro nome, preservando os dados de contato.
 
@@ -17,6 +18,7 @@ Aplicação web para acompanhar a fila de uma barbearia, solicitar entrada onlin
 
 - Entrar com uma conta Supabase autorizada na tabela `admin_users`.
 - Ver o atendimento em andamento, a ordem de espera e estimativas de tempo.
+- Reorganizar a ordem dos clientes aguardando arrastando pelo controle ao lado do nome, inclusive em telas sensíveis ao toque.
 - Iniciar o próximo atendimento, finalizar o atual, remover uma entrada e adicionar clientes presenciais.
 - Abrir o WhatsApp com uma mensagem pronta para avisar a posição ou a vez do cliente, quando houver telefone disponível.
 - Consultar o histórico de atendimentos por período, intervalo de datas, cliente e serviço, com totais de serviços concluídos e entradas pagas no filtro.

@@ -3,11 +3,13 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const developmentOrigin = 'http://localhost:5173'
 const productionOrigin = 'https://fila-barber-online.vercel.app'
+const customProductionOrigin = 'https://fila.tailson.dev'
 const onlineQueueTermsVersion = 'queue-presence-v1-2026-11-19'
 
 const allowedOrigins = new Set([
   developmentOrigin,
   productionOrigin,
+  customProductionOrigin,
   ...(Deno.env.get('FRONTEND_ORIGINS') ?? '')
     .split(',')
     .map((value) => value.trim())
