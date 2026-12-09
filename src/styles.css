@@ -4526,6 +4526,14 @@ body {
     grid-column: auto;
   }
 }
+@media (max-width: 650px) {
+  .lobby-page .hours-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lobby-page .hours-grid > .hours-day:last-child {
+    grid-column: 1 / -1;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .lobby-page .hero-cta,
   .lobby-page .hero-cta svg {
