@@ -4516,6 +4516,16 @@ body {
     margin-left: 22px;
   }
 }
+@media (max-width: 900px) {
+  .lobby-page .hours-grid > .hours-day:last-child:nth-child(3n + 1) {
+    grid-column: 2;
+  }
+}
+@media (min-width: 681px) and (max-width: 900px) and (max-height: 760px) {
+  .lobby-page .hours-grid > .hours-day:last-child:nth-child(3n + 1) {
+    grid-column: auto;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .lobby-page .hero-cta,
   .lobby-page .hero-cta svg {
