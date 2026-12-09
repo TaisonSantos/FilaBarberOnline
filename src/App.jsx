@@ -2350,7 +2350,9 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
                     />
                     <span className="control-day-copy">
                       <strong>{day.name}</strong>
-                      <small>{day.is_open ? "Aberto" : "Fechado"}</small>
+                      <small className={`control-day-status ${day.is_open ? "is-open" : "is-closed"}`}>
+                        {day.is_open ? "Aberto" : "Fechado"}
+                      </small>
                     </span>
                   </label>
                   {day.is_open && (

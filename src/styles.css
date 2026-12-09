@@ -3655,8 +3655,9 @@ body {
   background: #160e0b;
 }
 .control-day-card.is-closed {
-  border-color: #803b3b;
-  background: #2a1515;
+  border-color: #d64d4d;
+  background: #4a1919;
+  box-shadow: inset 4px 0 0 #d64d4d;
 }
 .control-day-toggle {
   display: flex;
@@ -3684,8 +3685,21 @@ body {
   font-size: 10px;
 }
 .control-day-card.is-closed .control-day-toggle small {
-  color: #ff9292;
+  color: #fff;
   font-weight: 700;
+}
+.control-day-status {
+  width: max-content;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.control-day-status.is-open {
+  color: #a7e6b7;
+  background: #153b23;
+}
+.control-day-status.is-closed {
+  color: #fff;
+  background: #b52e35;
 }
 .control-time-fields {
   display: grid;
