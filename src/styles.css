@@ -4309,6 +4309,24 @@ body {
 .lobby-page .hours-day.is-today:not(.is-open-now) .hours-live-status i {
   background: #e5b86d;
 }
+.lobby-page .hours-day.is-closed {
+  border-color: #d64d4d;
+  background: linear-gradient(145deg, #581c1c, #351313);
+  color: #fff0f0;
+}
+.lobby-page .hours-day.is-closed strong {
+  color: #ffdede;
+}
+.lobby-page .hours-day.is-closed > span {
+  display: none;
+}
+.lobby-page .hours-day.is-closed .hours-live-status {
+  color: #ffb7b7;
+}
+.lobby-page .hours-day.is-closed .hours-live-status i {
+  background: #ff6868;
+  box-shadow: 0 0 8px #ff6868;
+}
 .lobby-page .hero-cta {
   background: #43c46d;
   color: #092312;

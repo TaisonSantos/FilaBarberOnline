@@ -661,7 +661,7 @@ function BarberHero() {
               <div
                 className={`hours-day ${isToday ? "is-today" : ""} ${
                   openNow ? "is-open-now" : ""
-                }`}
+                } ${!day.is_open ? "is-closed" : ""}`}
                 key={day.day_of_week}
               >
                 <strong>{day.name}</strong>
@@ -671,14 +671,19 @@ function BarberHero() {
                         0,
                         5
                       )}`
-                    : "Fechado"}
+                    : ""}
                 </span>
-                {isToday && (
+                {!day.is_open ? (
+                  <small className="hours-live-status is-closed">
+                    <i />
+                    Fechado
+                  </small>
+                ) : isToday ? (
                   <small className="hours-live-status">
                     <i />
                     {todayStatus}
                   </small>
-                )}
+                ) : null}
               </div>
             );
           })}
