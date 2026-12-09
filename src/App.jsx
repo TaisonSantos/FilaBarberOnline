@@ -2386,6 +2386,13 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
                 </div>
               ))}
             </div>
+            <button
+              className="primary-button control-save"
+              type="submit"
+              disabled={saving}
+            >
+              {saving ? "Salvando…" : "Salvar horários"}
+            </button>
             </div>
           </details>
           <details className="panel control-panel control-accordion">
