@@ -43,6 +43,7 @@ import {
   fetchPublicBusinessHours,
   fetchPublicOnlineEntryFee,
   fetchPublicOnlineEntryMode,
+  fetchPublicOnlineEntriesEnabled,
   fetchPublicQueue,
   finishCurrentService,
   removeQueueEntry,
@@ -50,6 +51,7 @@ import {
   saveAdminControls,
   saveOnlineEntryFee,
   saveOnlineEntryMode,
+  saveOnlineEntriesEnabled,
   startNextService,
   subscribeToPublicQueue,
 } from "./lib/barberApi";
@@ -414,6 +416,7 @@ function WeeklyDashboard({ email, onSignOut, signOutError }) {
         ]);
         if (active) {
           const completed = Array(7).fill(0);
+          const dailyEntries = Array(7).fill(0);
           const sources = { online: 0, in_person: 0 };
           const hours = savedHours.length ? savedHours : businessDays;
           const openDays = hours.filter((day) => day.is_open && day.opens_at && day.closes_at);
@@ -452,11 +455,12 @@ function WeeklyDashboard({ email, onSignOut, signOutError }) {
             const opensAt = schedule?.opens_at ? Number(schedule.opens_at.slice(0, 2)) * 60 + Number(schedule.opens_at.slice(3, 5)) : null;
             const closesAt = schedule?.closes_at ? Number(schedule.closes_at.slice(0, 2)) * 60 + Number(schedule.closes_at.slice(3, 5)) : null;
             if (schedule?.is_open && opensAt !== null && closesAt !== null && minuteOfDay >= opensAt && minuteOfDay < closesAt) {
+              if (dayIndex >= 0) dailyEntries[dayIndex] += 1;
               const hourIndex = Number(parts.hour) - firstHour;
               if (hourly[hourIndex] !== undefined) hourly[hourIndex] += 1;
             }
           });
-          setStats({ completed, sources, revenueCents, hourly, firstHour });
+          setStats({ completed, dailyEntries, sources, revenueCents, hourly, firstHour });
           setError("");
         }
       } catch (loadError) {
@@ -475,6 +479,14 @@ function WeeklyDashboard({ email, onSignOut, signOutError }) {
   const netRevenueCents = Math.round(revenueCents * 0.99);
   const maxDaily = Math.max(1, ...(stats?.completed ?? []));
   const maxHourly = Math.max(1, ...(stats?.hourly ?? []));
+  const maxDailyEntries = Math.max(0, ...(stats?.dailyEntries ?? []));
+  const busiestDays = maxDailyEntries
+    ? weekDayNames.filter((_, index) => stats?.dailyEntries[index] === maxDailyEntries).join(" · ")
+    : "Sem movimento";
+  const maxHourlyEntries = Math.max(0, ...(stats?.hourly ?? []));
+  const busiestHours = maxHourlyEntries
+    ? stats.hourly.map((count, index) => count === maxHourlyEntries ? `${String(stats.firstHour + index).padStart(2, "0")}h` : null).filter(Boolean).join(" · ")
+    : "Sem movimento";
   return (
     <main className="page weekly-dashboard-page">
       <AdminSubnav />
@@ -496,6 +508,18 @@ function WeeklyDashboard({ email, onSignOut, signOutError }) {
             <strong>{loading ? "…" : formatMoney(netRevenueCents)}</strong>
             <small>Após desconto estimado de 1% do Mercado Pago</small>
           </div>
+        </div>
+      </section>
+      <section className="weekly-peak-grid" aria-label="Picos de movimento na semana">
+        <div className="panel weekly-peak-card is-day">
+          <span className="overline">DIA COM MAIS ENTRADAS</span>
+          <strong>{loading ? "…" : busiestDays}</strong>
+          <small>{loading ? "" : `${maxDailyEntries} ${maxDailyEntries === 1 ? "pessoa entrou" : "pessoas entraram"} na fila`}</small>
+        </div>
+        <div className="panel weekly-peak-card is-hour">
+          <span className="overline">HORÁRIO DE PICO</span>
+          <strong>{loading ? "…" : busiestHours}</strong>
+          <small>{loading ? "" : `${maxHourlyEntries} ${maxHourlyEntries === 1 ? "entrada" : "entradas"} na hora de maior movimento`}</small>
         </div>
       </section>
       <div className="weekly-dashboard-grid">
@@ -1052,6 +1076,7 @@ function JoinQueue() {
   const [onlineEntryFeeCents, setOnlineEntryFeeCents] = useState(100);
   const [chargeServicePriceAtEntry, setChargeServicePriceAtEntry] = useState(false);
   const [onlineSettingsReady, setOnlineSettingsReady] = useState(!isSupabaseConfigured);
+  const [onlineEntriesEnabled, setOnlineEntriesEnabled] = useState(true);
   const [onlineSettingsError, setOnlineSettingsError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState("");
@@ -1147,9 +1172,10 @@ function JoinQueue() {
       fetchActiveServices(),
       fetchPublicOnlineEntryFee(),
       fetchPublicOnlineEntryMode(),
+      fetchPublicOnlineEntriesEnabled(),
       fetchPublicBusinessHours(),
     ])
-      .then(([items, feeCents, chargeServicePrice, hours]) => {
+      .then(([items, feeCents, chargeServicePrice, entriesEnabled, hours]) => {
         if (!active) return;
         const mapped = items.map((item) => ({
           id: item.id,
@@ -1161,6 +1187,7 @@ function JoinQueue() {
         setSelected("");
         setBusinessHours(hours);
         setChargeServicePriceAtEntry(chargeServicePrice);
+        setOnlineEntriesEnabled(entriesEnabled);
         setOnlineSettingsReady(true);
         if (Number.isInteger(feeCents) && feeCents > 0)
           setOnlineEntryFeeCents(feeCents);
@@ -1269,6 +1296,10 @@ function JoinQueue() {
       );
       return;
     }
+    if (isSupabaseConfigured && !onlineEntriesEnabled) {
+      setMessage("As entradas online estão pausadas no momento. Procure a barbearia para entrar presencialmente.");
+      return;
+    }
     if (
       isSupabaseConfigured &&
       (!queueStatusReady || queueStatusError || !hasActiveCut)
@@ -1367,6 +1398,19 @@ function JoinQueue() {
       setMessage(
         "A barbearia está fechada. Você poderá gerar o Pix durante o horário de funcionamento."
       );
+      return;
+    }
+    try {
+      const entriesEnabled = await fetchPublicOnlineEntriesEnabled();
+      setOnlineEntriesEnabled(entriesEnabled);
+      if (!entriesEnabled) {
+        setTermsOpen(false);
+        setMessage("As entradas online foram pausadas. Procure a barbearia para entrar presencialmente.");
+        return;
+      }
+    } catch {
+      setTermsOpen(false);
+      setMessage("Não foi possível confirmar se as entradas online estão liberadas. Tente novamente.");
       return;
     }
     try {
@@ -1699,6 +1743,11 @@ function JoinQueue() {
                 : "Barbearia fechada hoje. Não é possível entrar na fila online."}
             </p>
           )}
+          {isSupabaseConfigured && !onlineEntriesEnabled && (
+            <p className="entry-hours-status is-closed" role="status">
+              Entradas online pausadas. O atendimento presencial continua disponível.
+            </p>
+          )}
           {isSupabaseConfigured && queueStatusReady && !queueStatusError && !hasActiveCut && (
             <p className="entry-hours-status is-closed" role="status">
               A entrada online fica disponível quando o proprietário iniciar um atendimento.
@@ -1716,6 +1765,7 @@ function JoinQueue() {
               submitting ||
               servicesLoading ||
               (isSupabaseConfigured && !onlineSettingsReady) ||
+              (isSupabaseConfigured && !onlineEntriesEnabled) ||
               (isSupabaseConfigured && (businessHoursLoading || !isBusinessOpen)) ||
               (isSupabaseConfigured && (!queueStatusReady || queueStatusError || !hasActiveCut)) ||
               payment?.status === "paid"
@@ -1731,6 +1781,8 @@ function JoinQueue() {
               ? "Verificando horário…"
               : isSupabaseConfigured && !isBusinessOpen
               ? "Fila online fechada"
+              : isSupabaseConfigured && !onlineEntriesEnabled
+              ? "Entradas online pausadas"
               : isSupabaseConfigured && !queueStatusReady
               ? "Verificando atendimento…"
               : isSupabaseConfigured && queueStatusError
@@ -2053,10 +2105,12 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
   const [serviceItems, setServiceItems] = useState([]);
   const [onlineEntryFee, setOnlineEntryFee] = useState("1.00");
   const [chargeServicePriceAtEntry, setChargeServicePriceAtEntry] = useState(false);
+  const [onlineEntriesEnabled, setOnlineEntriesEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingEntryFee, setSavingEntryFee] = useState(false);
   const [savingEntryMode, setSavingEntryMode] = useState(false);
+  const [savingOnlineEntries, setSavingOnlineEntries] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -2066,8 +2120,9 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
       fetchAdminControls(),
       fetchPublicOnlineEntryFee(),
       fetchPublicOnlineEntryMode(),
+      fetchPublicOnlineEntriesEnabled(),
     ])
-      .then(([result, feeCents, chargeServicePrice]) => {
+      .then(([result, feeCents, chargeServicePrice, entriesEnabled]) => {
         if (!active) return;
         const savedHours = new Map(
           (result?.hours ?? []).map((day) => [Number(day.day_of_week), day])
@@ -2087,6 +2142,7 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
         if (Number.isInteger(feeCents) && feeCents > 0)
           setOnlineEntryFee((feeCents / 100).toFixed(2));
         setChargeServicePriceAtEntry(chargeServicePrice);
+        setOnlineEntriesEnabled(entriesEnabled);
       })
       .catch((loadError) => {
         if (active)
@@ -2153,6 +2209,22 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
       setError(saveError.message || "Não foi possível salvar a opção de cobrança.");
     } finally {
       setSavingEntryMode(false);
+    }
+  };
+  const toggleOnlineEntries = async (enabled) => {
+    setError("");
+    setNotice("");
+    setSavingOnlineEntries(true);
+    try {
+      const savedEnabled = await saveOnlineEntriesEnabled(enabled);
+      setOnlineEntriesEnabled(savedEnabled);
+      setNotice(savedEnabled
+        ? "Novas entradas online liberadas. O atendimento presencial segue normalmente."
+        : "Novas entradas online pausadas. A barbearia continua aberta para atendimento presencial.");
+    } catch (saveError) {
+      setError(saveError.message || "Não foi possível atualizar as entradas online.");
+    } finally {
+      setSavingOnlineEntries(false);
     }
   };
   const save = async (event) => {
@@ -2251,14 +2323,13 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
         </section>
       ) : (
         <form className="control-layout" onSubmit={save}>
-          <section className="panel control-panel">
-            <div className="control-section-heading">
-              <div>
-                <span className="overline">EXPEDIENTE</span>
-                <h2>Horários de atendimento</h2>
-              </div>
-              <p>Escolha os dias abertos e defina os horários.</p>
-            </div>
+          <details className="panel control-panel control-accordion">
+            <summary className="control-accordion-heading">
+              <span className="overline">EXPEDIENTE</span>
+              <strong>Horários de atendimento</strong>
+              <small>Escolha os dias abertos e defina os horários.</small>
+            </summary>
+            <div className="control-accordion-content">
             <div className="control-hours-grid">
               {hours.map((day) => (
                 <div className="control-day-card" key={day.day_of_week}>
@@ -2313,15 +2384,15 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
                 </div>
               ))}
             </div>
-          </section>
-          <section className="panel control-panel">
-            <div className="control-section-heading">
-              <div>
-                <span className="overline">ENTRADA ONLINE</span>
-                <h2>Valor para entrar na fila</h2>
-              </div>
-              <p>O valor é cobrado via Pix e só vale para novos pagamentos.</p>
             </div>
+          </details>
+          <details className="panel control-panel control-accordion">
+            <summary className="control-accordion-heading">
+              <span className="overline">ENTRADA ONLINE</span>
+              <strong>Valor para entrar na fila</strong>
+              <small>O valor é cobrado via Pix e só vale para novos pagamentos.</small>
+            </summary>
+            <div className="control-accordion-content">
             <label className="control-entry-mode-toggle">
               <input
                 type="checkbox"
@@ -2367,17 +2438,39 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
             >
               {savingEntryMode ? "Salvando opção…" : "Salvar opção de cobrança"}
             </button>
-          </section>
-          <section className="panel control-panel">
-            <div className="control-section-heading">
-              <div>
-                <span className="overline">CATÁLOGO</span>
-                <h2>Serviços e duração</h2>
-              </div>
-              <p>
-                O preço não altera o valor fixo da entrada. Para cobrar o preço do serviço no Pix, ative a opção acima.
-              </p>
             </div>
+          </details>
+          <details className="panel control-panel control-accordion">
+            <summary className="control-accordion-heading">
+              <span className="overline">DISPONIBILIDADE</span>
+              <strong>Disponibilidade online</strong>
+              <small>Confira o status e controle novas entradas pela internet.</small>
+            </summary>
+            <div className="control-accordion-content">
+            <div className={`online-entry-availability ${onlineEntriesEnabled ? "is-enabled" : "is-paused"}`}>
+              <div className="online-entry-status">
+                <span className="overline">DISPONIBILIDADE</span>
+                <strong>{onlineEntriesEnabled ? "Entradas online liberadas" : "Entradas online pausadas"}</strong>
+                <p>{onlineEntriesEnabled ? "A barbearia está recebendo novas entradas pela internet." : "A fila presencial continua funcionando normalmente."}</p>
+              </div>
+              <button
+                type="button"
+                className={`online-entry-toggle ${onlineEntriesEnabled ? "pause-online" : "allow-online"}`}
+                onClick={() => void toggleOnlineEntries(!onlineEntriesEnabled)}
+                disabled={savingOnlineEntries}
+              >
+                {savingOnlineEntries ? "Atualizando…" : onlineEntriesEnabled ? "Pausar entrada online" : "Permitir entrada online"}
+              </button>
+            </div>
+            </div>
+          </details>
+          <details className="panel control-panel control-accordion">
+            <summary className="control-accordion-heading">
+              <span className="overline">CATÁLOGO</span>
+              <strong>Serviços e duração</strong>
+              <small>O preço não altera o valor fixo da entrada. Para cobrar o preço do serviço no Pix, ative a opção acima.</small>
+            </summary>
+            <div className="control-accordion-content">
             <div className="control-service-list">
               {serviceItems.map((service, index) => (
                 <article
@@ -2469,7 +2562,8 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
             >
               {saving ? "Salvando…" : "Salvar controles"}
             </button>
-          </section>
+            </div>
+          </details>
         </form>
       )}
     </main>

@@ -71,6 +71,13 @@ export async function fetchPublicOnlineEntryMode() {
   return Boolean(data)
 }
 
+export async function fetchPublicOnlineEntriesEnabled() {
+  const client = requireSupabase()
+  const { data, error } = await client.rpc('get_public_online_entries_enabled')
+  if (error) throw error
+  return Boolean(data)
+}
+
 export async function saveOnlineEntryFee(entryFeeCents) {
   const client = requireSupabase()
   const { data, error } = await client.rpc('admin_save_online_entry_fee', {
@@ -84,6 +91,15 @@ export async function saveOnlineEntryMode(chargeServicePrice) {
   const client = requireSupabase()
   const { data, error } = await client.rpc('admin_save_online_entry_mode', {
     p_charge_service_price: chargeServicePrice,
+  })
+  if (error) throw error
+  return Boolean(data)
+}
+
+export async function saveOnlineEntriesEnabled(enabled) {
+  const client = requireSupabase()
+  const { data, error } = await client.rpc('admin_save_online_entries_enabled', {
+    p_enabled: enabled,
   })
   if (error) throw error
   return Boolean(data)
