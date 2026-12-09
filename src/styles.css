@@ -3233,7 +3233,7 @@ body {
 }
 .hours-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 7px;
 }
 .hours-day {
@@ -4087,7 +4087,7 @@ body {
     padding: 9px 10px;
   }
   .lobby-page .hours-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
   }
   .lobby-page .hours-day {
     padding: 8px 2px;

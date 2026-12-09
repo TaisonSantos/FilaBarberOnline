@@ -562,9 +562,7 @@ function WeeklyDashboard({ email, onSignOut, signOutError }) {
 }
 
 function BarberHero() {
-  const [hours, setHours] = useState(
-    businessDays.filter((day) => [2, 3, 4, 5, 6, 0].includes(day.day_of_week))
-  );
+  const [hours, setHours] = useState(businessDays);
   const [clock, setClock] = useState(() => new Date());
   useEffect(() => {
     if (!isSupabaseConfigured) return undefined;
@@ -573,15 +571,12 @@ function BarberHero() {
       .then((savedHours) => {
         if (active && savedHours.length)
           setHours(
-            savedHours
-              .map((day) => ({
-                ...day,
-                name:
-                  businessDays.find(
-                    (item) => item.day_of_week === day.day_of_week
-                  )?.name ?? "",
-              }))
-              .filter((day) => [2, 3, 4, 5, 6, 0].includes(day.day_of_week))
+            businessDays.map((defaultDay) => ({
+              ...defaultDay,
+              ...(savedHours.find(
+                (day) => Number(day.day_of_week) === defaultDay.day_of_week
+              ) ?? {}),
+            }))
           );
       })
       .catch(() => {});
