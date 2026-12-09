@@ -3654,11 +3654,21 @@ body {
   border-radius: 8px;
   background: #160e0b;
 }
+.control-day-card.is-closed {
+  border-color: #803b3b;
+  background: #2a1515;
+}
 .control-day-toggle {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 9px;
   cursor: pointer;
+}
+.control-day-copy {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
 }
 .control-day-toggle input,
 .control-active-toggle input {
@@ -3667,12 +3677,15 @@ body {
   accent-color: #df9660;
 }
 .control-day-toggle strong {
-  flex: 1;
   font-size: 12px;
 }
-.control-day-toggle span {
+.control-day-toggle small {
   color: #bda89d;
   font-size: 10px;
+}
+.control-day-card.is-closed .control-day-toggle small {
+  color: #ff9292;
+  font-weight: 700;
 }
 .control-time-fields {
   display: grid;

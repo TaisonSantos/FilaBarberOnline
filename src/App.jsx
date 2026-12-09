@@ -2327,7 +2327,10 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
             <div className="control-accordion-content">
             <div className="control-hours-grid">
               {hours.map((day) => (
-                <div className="control-day-card" key={day.day_of_week}>
+                <div
+                  className={`control-day-card ${day.is_open ? "is-open" : "is-closed"}`}
+                  key={day.day_of_week}
+                >
                   <label className="control-day-toggle">
                     <input
                       type="checkbox"
@@ -2345,8 +2348,10 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
                         })
                       }
                     />
-                    <strong>{day.name}</strong>
-                    <span>{day.is_open ? "Aberto" : "Fechado"}</span>
+                    <span className="control-day-copy">
+                      <strong>{day.name}</strong>
+                      <small>{day.is_open ? "Aberto" : "Fechado"}</small>
+                    </span>
                   </label>
                   {day.is_open && (
                     <div className="control-time-fields">
