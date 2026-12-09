@@ -4560,6 +4560,10 @@ body {
     grid-column: 4;
     grid-row: 1 / span 2;
   }
+  .lobby-page .hours-grid > .hours-day:last-child:nth-child(3n + 1) {
+    grid-column: 4;
+    grid-row: 1 / span 2;
+  }
   .lobby-page .hours-day {
     align-content: center;
     gap: 6px;
