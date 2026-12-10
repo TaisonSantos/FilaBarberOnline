@@ -808,12 +808,22 @@ function DemoQueuePage() {
 
 function LivePublicQueue() {
   const location = useLocation();
-  const highlightQueueEntryId = location.state?.highlightQueueEntryId;
+  const highlightQueueEntryId =
+    location.state?.highlightQueueEntryId ||
+    window.sessionStorage.getItem("fila:lastQueueEntryId");
   const [queue, setQueue] = useState([]);
   const [servicesList, setServicesList] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [clockNow, setClockNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (location.state?.highlightQueueEntryId) {
+      window.sessionStorage.setItem(
+        "fila:lastQueueEntryId",
+        location.state.highlightQueueEntryId,
+      );
+    }
+  }, [location.state?.highlightQueueEntryId]);
   useEffect(() => {
     let active = true;
     const refresh = async () => {
@@ -862,6 +872,11 @@ function LivePublicQueue() {
   const visibleQueue = usingSample ? samplePublicQueue : queue;
   const current = visibleQueue.find((person) => person.status === "serving");
   const waiting = visibleQueue.filter((person) => person.status === "waiting");
+  const ownEntry = highlightQueueEntryId
+    ? visibleQueue.find(
+        (person) => person.queue_entry_id === highlightQueueEntryId,
+      )
+    : null;
   useEffect(() => {
     if (!current?.started_at) return undefined;
     const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
@@ -901,6 +916,50 @@ function LivePublicQueue() {
             <div className="sample-queue-label">
               DADOS FICTÍCIOS · EXEMPLO DE VISUALIZAÇÃO
             </div>
+          )}
+          {ownEntry && (
+            <section
+              className={`own-queue-status ${
+                ownEntry.status === "serving" ? "is-serving" : ""
+              }`}
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              <div className="own-queue-status-heading">
+                <span className="overline">
+                  {ownEntry.status === "serving"
+                    ? "SUA VEZ CHEGOU"
+                    : "SUA POSIÇÃO ATUAL"}
+                </span>
+                <span className="own-queue-live">
+                  <i className="live-indicator" aria-hidden="true" />
+                  Atualizado ao vivo
+                </span>
+              </div>
+              <div className="own-queue-status-details">
+                <div>
+                  <span>Posição</span>
+                  <strong>
+                    {ownEntry.status === "serving"
+                      ? "Em atendimento"
+                      : `#${ownEntry.position}`}
+                  </strong>
+                </div>
+                <div>
+                  <span>Tempo estimado</span>
+                  <strong>
+                    {ownEntry.status === "serving"
+                      ? "Atendimento em andamento"
+                      : formatWait(ownEntry.estimated_wait_minutes)}
+                  </strong>
+                </div>
+                {ownEntry.status === "waiting" && (
+                  <small>
+                    {ownEntry.people_ahead} {ownEntry.people_ahead === 1 ? "pessoa" : "pessoas"} na sua frente
+                  </small>
+                )}
+              </div>
+            </section>
           )}
           {current ? (
             <div
@@ -2748,12 +2807,49 @@ function ConfirmActionButton({
   );
 }
 
+const HISTORY_PAGE_SIZE = 10;
+
+function HistoryPagination({ page, totalPages, totalItems, onPageChange }) {
+  if (totalItems <= HISTORY_PAGE_SIZE) return null;
+  const firstItem = (page - 1) * HISTORY_PAGE_SIZE + 1;
+  const lastItem = Math.min(page * HISTORY_PAGE_SIZE, totalItems);
+  return (
+    <nav className="history-pagination" aria-label="Paginação do histórico">
+      <span>
+        Exibindo {firstItem}–{lastItem} de {totalItems}
+      </span>
+      <div>
+        <button
+          type="button"
+          onClick={() => onPageChange(page - 1)}
+          disabled={page <= 1}
+          aria-label="Página anterior"
+        >
+          Anterior
+        </button>
+        <strong aria-live="polite">
+          Página {page} de {totalPages}
+        </strong>
+        <button
+          type="button"
+          onClick={() => onPageChange(page + 1)}
+          disabled={page >= totalPages}
+          aria-label="Próxima página"
+        >
+          Próxima
+        </button>
+      </div>
+    </nav>
+  );
+}
+
 function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
   const [queue, setQueue] = useState([]);
   const [servicesList, setServicesList] = useState([]);
   const [payments, setPayments] = useState([]);
   const [clientNameFilter, setClientNameFilter] = useState("");
   const [serviceFilter, setServiceFilter] = useState("");
+  const [historyPage, setHistoryPage] = useState(1);
   const [period, setPeriod] = useState("Mês");
   const [dateFrom, setDateFrom] = useState(monthStartValue);
   const [dateTo, setDateTo] = useState(() => toDateInputValue(new Date()));
@@ -2816,6 +2912,9 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
       window.clearInterval(interval);
     };
   }, [history]);
+  useEffect(() => {
+    setHistoryPage(1);
+  }, [clientNameFilter, serviceFilter, period, dateFrom, dateTo]);
   const active = queue.find((entry) => entry.status === "serving");
   const waiting = queue.filter((entry) => entry.status === "waiting");
   const perform = async (operation) => {
@@ -2918,6 +3017,15 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
           : date.getFullYear() === today.getFullYear();
       return matchesClient && matchesService && matchesPeriod;
     });
+    const historyTotalPages = Math.max(
+      1,
+      Math.ceil(filtered.length / HISTORY_PAGE_SIZE),
+    );
+    const currentHistoryPage = Math.min(historyPage, historyTotalPages);
+    const paginatedHistory = filtered.slice(
+      (currentHistoryPage - 1) * HISTORY_PAGE_SIZE,
+      currentHistoryPage * HISTORY_PAGE_SIZE,
+    );
     const completed = filtered.filter((entry) => entry.status === "completed");
     const serviceTotal = completed.reduce(
       (sum, entry) => sum + (entry.service_price_cents_snapshot || 0),
@@ -3041,7 +3149,7 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
               <span>SERVIÇO</span>
               <span>DATA</span>
             </div>
-            {filtered.map((entry) => (
+            {paginatedHistory.map((entry) => (
               <div className="history-row" key={entry.id}>
                 <strong>{entry.client?.name ?? "Cliente"}</strong>
                 <span>{entry.service_name_snapshot}</span>
@@ -3056,6 +3164,12 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
               <p className="empty-list">Nenhum atendimento neste período.</p>
             )}
           </div>
+          <HistoryPagination
+            page={currentHistoryPage}
+            totalPages={historyTotalPages}
+            totalItems={filtered.length}
+            onPageChange={setHistoryPage}
+          />
         </section>
         {signOutError && <p className="auth-error">{signOutError}</p>}
       </main>
@@ -3558,6 +3672,10 @@ function HistoryPage() {
   const [dateTo, setDateTo] = useState(() => toDateInputValue(new Date()));
   const [service, setService] = useState("");
   const [clientNameFilter, setClientNameFilter] = useState("");
+  const [historyPage, setHistoryPage] = useState(1);
+  useEffect(() => {
+    setHistoryPage(1);
+  }, [period, dateFrom, dateTo, service, clientNameFilter]);
   const normalizedClientName = normalizeSearch(clientNameFilter.trim());
   const today = new Date();
   const filtered = completed.filter((item) => {
@@ -3581,6 +3699,15 @@ function HistoryPage() {
       matchesPeriod
     );
   });
+  const historyTotalPages = Math.max(
+    1,
+    Math.ceil(filtered.length / HISTORY_PAGE_SIZE),
+  );
+  const currentHistoryPage = Math.min(historyPage, historyTotalPages);
+  const paginatedHistory = filtered.slice(
+    (currentHistoryPage - 1) * HISTORY_PAGE_SIZE,
+    currentHistoryPage * HISTORY_PAGE_SIZE,
+  );
   const totalAmount = filtered.reduce(
     (sum, item) => sum + (item.amountCents || 0),
     0
@@ -3685,7 +3812,7 @@ function HistoryPage() {
             <span>DATA</span>
             <span>VALOR</span>
           </div>
-          {filtered.map((item) => (
+          {paginatedHistory.map((item) => (
             <div className="history-row" key={item.id}>
               <strong>{item.name}</strong>
               <span>{item.service}</span>
@@ -3697,6 +3824,12 @@ function HistoryPage() {
             <p className="empty-list">Nenhum atendimento neste filtro.</p>
           )}
         </div>
+        <HistoryPagination
+          page={currentHistoryPage}
+          totalPages={historyTotalPages}
+          totalItems={filtered.length}
+          onPageChange={setHistoryPage}
+        />
         <div className="history-empty">
           Dados fictícios para visualização. São registros de demonstração, sem
           relação com atendimentos reais.
