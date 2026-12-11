@@ -351,13 +351,12 @@ function Header() {
           <Scissors size={17} />
         </span>
         <span>
-          TMS <em>BARBER</em>
+          SC <em>BARBER</em>
         </span>
       </Link>
       <nav>
         <NavLink to="/fila">Fila</NavLink>
         <NavLink to="/entrar-na-fila">Entrar na fila</NavLink>
-        <NavLink to="/admin">Proprietário</NavLink>
       </nav>
     </header>
   );
@@ -615,12 +614,12 @@ function BarberHero() {
           </Link>
         </div>
       </div>
-      <div className="hero-logo-stage" aria-label="Logo TMS Barber">
+      <div className="hero-logo-stage" aria-label="Logo SC Barber">
         <div className="hero-logo-emblem">
           <span className="hero-logo-scissors">
             <Scissors size={30} />
           </span>
-          <strong className="hero-logo-sc">TMS</strong>
+          <strong className="hero-logo-sc">SC</strong>
           <strong className="hero-logo-barber">BARBER</strong>
           <span className="hero-logo-rule" />
           <small>BARBEARIA · ESTILO</small>
@@ -2705,12 +2704,7 @@ function LiveWalkInForm({ servicesList, onAdded }) {
       </label>
       <div className="service-picker walkin-service-picker">
         <span className="field-label">Escolha o serviço</span>
-        <div
-          className="service-list"
-          role="radiogroup"
-          aria-label="Escolha o serviço para a entrada presencial"
-          aria-required="true"
-        >
+        <div className="service-list" role="radiogroup" aria-label="Escolha o serviço para a entrada presencial" aria-required="true">
           {servicesList.map((service) => (
             <label
               className={`service-option ${serviceId === service.id ? "selected" : ""}`}
@@ -2726,20 +2720,13 @@ function LiveWalkInForm({ servicesList, onAdded }) {
               />
               <span className="service-option-copy">
                 <strong>{service.name}</strong>
-                <small>
-                  {service.duration_minutes} min · {formatMoney(service.price_cents)}
-                </small>
+                <small>{service.duration_minutes} min · {formatMoney(service.price_cents)}</small>
               </span>
               {serviceId === service.id && <Check size={18} aria-hidden="true" />}
             </label>
           ))}
-          {!servicesList.length && (
-            <p className="service-picker-empty">Cadastre um serviço para adicionar clientes.</p>
-          )}
+          {!servicesList.length && <p className="service-picker-empty">Cadastre um serviço para adicionar clientes.</p>}
         </div>
-      </div>
-      <div className="walkin-free">
-        Entrada presencial <strong>R$ 0,00</strong>
       </div>
       <button
         className="primary-button"
@@ -3027,15 +3014,7 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
         </div>
         {error && <div className="auth-error form-message">{error}</div>}
         <section className="panel admin-add-panel">
-          <p className="admin-add-intro">
-            Cadastre aqui os clientes que chegaram presencialmente à barbearia.
-            A lista e o atendimento ficam na seção “Fila de hoje”.
-          </p>
           <LiveWalkInForm servicesList={servicesList} onAdded={refresh} />
-          <div className="demo-note">
-            Cadastro presencial gratuito. A confirmação de pagamento online será
-            processada pelo backend.
-          </div>
         </section>
         {signOutError && <p className="auth-error">{signOutError}</p>}
       </main>
