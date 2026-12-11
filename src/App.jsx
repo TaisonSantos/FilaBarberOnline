@@ -15,11 +15,15 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
+  Bell,
+  BellOff,
   Check,
   Clock3,
   Copy,
+  GripVertical,
   MessageCircle,
   Phone,
   Radio,
@@ -37,15 +41,20 @@ import {
   fetchAdminControls,
   fetchAdminPayments,
   fetchAdminQueue,
+  fetchAdminWeeklyDashboard,
   fetchPixStatus,
   fetchPublicBusinessHours,
   fetchPublicOnlineEntryFee,
+  fetchPublicOnlineEntryMode,
+  fetchPublicOnlineEntriesEnabled,
   fetchPublicQueue,
   finishCurrentService,
   removeQueueEntry,
+  reorderWaitingQueue,
   saveAdminControls,
   saveOnlineEntryFee,
-  startNextService,
+  saveOnlineEntryMode,
+  saveOnlineEntriesEnabled,
   subscribeToPublicQueue,
 } from "./lib/barberApi";
 
@@ -162,42 +171,6 @@ const demoQueue = [
     status: "waiting",
   },
 ];
-const samplePublicQueue = [
-  {
-    queue_entry_id: "sample-serving",
-    status: "serving",
-    display_name: "João Silva",
-    service_name: "Cabelo + barba",
-    started_at: Date.now() - 16 * 60000,
-  },
-  {
-    queue_entry_id: "sample-1",
-    status: "waiting",
-    display_name: "Carlos Souza",
-    service_name: "Cabelo",
-    position: 1,
-    people_ahead: 1,
-    estimated_wait_minutes: 14,
-  },
-  {
-    queue_entry_id: "sample-2",
-    status: "waiting",
-    display_name: "Marcos Santos",
-    service_name: "Cabelo + barba + sobrancelha",
-    position: 2,
-    people_ahead: 2,
-    estimated_wait_minutes: 39,
-  },
-  {
-    queue_entry_id: "sample-3",
-    status: "waiting",
-    display_name: "Rafael Lima",
-    service_name: "Pezinho",
-    position: 3,
-    people_ahead: 3,
-    estimated_wait_minutes: 74,
-  },
-];
 const createDemoHistory = () => {
   const names = [
     "Pedro Oliveira",
@@ -301,6 +274,41 @@ const formatWait = (minutes) => (minutes <= 0 ? "Sua vez" : `~ ${minutes} min`);
 const formatMoney = (cents) =>
   (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const onlineQueueTermsVersion = "queue-presence-v1-2026-11-19";
+const onlineArrivalAlertKey = "scbarber-online-arrival-alert-v1";
+let onlineArrivalAudioContext = null;
+const readOnlineArrivalAlertPreference = () => {
+  try {
+    return window.localStorage.getItem(onlineArrivalAlertKey) === "true";
+  } catch {
+    return false;
+  }
+};
+async function playOnlineArrivalTone() {
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return;
+  try {
+    const audioContext =
+      onlineArrivalAudioContext ?? new AudioContextClass();
+    onlineArrivalAudioContext = audioContext;
+    if (audioContext.state === "suspended") await audioContext.resume();
+    [880, 1174].forEach((frequency, index) => {
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      const startAt = audioContext.currentTime + index * 0.18;
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, startAt);
+      gain.gain.exponentialRampToValueAtTime(0.16, startAt + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.32);
+      oscillator.connect(gain);
+      gain.connect(audioContext.destination);
+      oscillator.start(startAt);
+      oscillator.stop(startAt + 0.34);
+    });
+  } catch {
+    // The visual notification still identifies the entry if sound is blocked.
+  }
+}
 const normalizeSearch = (value) =>
   String(value ?? "")
     .normalize("NFD")
@@ -334,6 +342,8 @@ const monthStartValue = () => {
 };
 
 function Header() {
+  const location = useLocation();
+  const isOwnerArea = location.pathname.startsWith("/admin");
   return (
     <header className="topbar">
       <Link to="/" className="brand">
@@ -344,11 +354,12 @@ function Header() {
           SC <em>BARBER</em>
         </span>
       </Link>
-      <nav>
-        <NavLink to="/fila">Fila</NavLink>
-        <NavLink to="/entrar-na-fila">Entrar na fila</NavLink>
-        <NavLink to="/admin">Proprietário</NavLink>
-      </nav>
+      {!isOwnerArea && (
+        <nav>
+          <NavLink to="/fila">Fila</NavLink>
+          <NavLink to="/entrar-na-fila">Entrar na fila</NavLink>
+        </nav>
+      )}
     </header>
   );
 }
@@ -358,19 +369,202 @@ function AdminSubnav({ demo = false }) {
   const historyPath = demo ? "/demo/historico" : "/admin/historico";
   return (
     <nav className="admin-subnav" aria-label="Navegação do proprietário">
+      {!demo && <NavLink to="/admin/dashboard">Dashboard</NavLink>}
       <NavLink to={queuePath} end>
-        Fila
+        Fila de hoje
       </NavLink>
+      {!demo && <NavLink to="/admin/adicionar">Adicionar à fila</NavLink>}
       {!demo && <NavLink to="/admin/controle">Controle</NavLink>}
       <NavLink to={historyPath}>Histórico</NavLink>
     </nav>
   );
 }
 
-function BarberHero() {
-  const [hours, setHours] = useState(
-    businessDays.filter((day) => [2, 3, 4, 5, 6, 0].includes(day.day_of_week))
+const weekDayNames = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+function getCurrentBusinessWeek() {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date()).map(({ type, value }) => [type, value])
   );
+  const todayUtc = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)));
+  const monday = new Date(todayUtc);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  const dateString = (date) => date.toISOString().slice(0, 10);
+  const sundayExclusive = new Date(monday);
+  sundayExclusive.setUTCDate(sundayExclusive.getUTCDate() + 7);
+  return {
+    start: `${dateString(monday)}T00:00:00-03:00`,
+    end: `${dateString(sundayExclusive)}T00:00:00-03:00`,
+    label: `${monday.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" })} – ${new Date(sundayExclusive.getTime() - 86400000).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" })}`,
+  };
+}
+
+function WeeklyDashboard({ email, onSignOut, signOutError }) {
+  const [stats, setStats] = useState(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const week = getCurrentBusinessWeek();
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const [result, savedHours] = await Promise.all([
+          fetchAdminWeeklyDashboard(week),
+          fetchPublicBusinessHours(),
+        ]);
+        if (active) {
+          const completed = Array(7).fill(0);
+          const dailyEntries = Array(7).fill(0);
+          const sources = { online: 0, in_person: 0 };
+          const hours = savedHours.length ? savedHours : businessDays;
+          const openDays = hours.filter((day) => day.is_open && day.opens_at && day.closes_at);
+          const firstHour = openDays.length
+            ? Math.min(...openDays.map((day) => Number(day.opens_at.slice(0, 2))))
+            : 0;
+          const lastHour = openDays.length
+            ? Math.max(...openDays.map((day) => Math.ceil((Number(day.closes_at.slice(0, 2)) * 60 + Number(day.closes_at.slice(3, 5))) / 60) - 1))
+            : -1;
+          const hourly = Array.from({ length: Math.max(0, lastHour - firstHour + 1) }, () => 0);
+          const revenueCents = result.paidPayments.reduce(
+            (sum, payment) => sum + Number(payment.amount_cents || 0),
+            0
+          );
+          result.completed.forEach((entry) => {
+            const date = new Date(entry.completed_at);
+            const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", weekday: "short" }).format(date);
+            const index = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(weekday);
+            if (index >= 0) completed[index] += 1;
+          });
+          result.entries.forEach((entry) => {
+            if (entry.entry_type === "online") sources.online += 1;
+            else if (entry.entry_type === "in_person") sources.in_person += 1;
+            const date = new Date(entry.created_at);
+            const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+              timeZone: "America/Sao_Paulo",
+              weekday: "short",
+              hour: "2-digit",
+              minute: "2-digit",
+              hourCycle: "h23",
+            }).formatToParts(date).map(({ type, value }) => [type, value]));
+            const dayIndex = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(parts.weekday);
+            const dayOfWeek = dayIndex === 6 ? 0 : dayIndex + 1;
+            const schedule = hours.find((day) => Number(day.day_of_week) === dayOfWeek);
+            const minuteOfDay = Number(parts.hour) * 60 + Number(parts.minute);
+            const opensAt = schedule?.opens_at ? Number(schedule.opens_at.slice(0, 2)) * 60 + Number(schedule.opens_at.slice(3, 5)) : null;
+            const closesAt = schedule?.closes_at ? Number(schedule.closes_at.slice(0, 2)) * 60 + Number(schedule.closes_at.slice(3, 5)) : null;
+            if (schedule?.is_open && opensAt !== null && closesAt !== null && minuteOfDay >= opensAt && minuteOfDay < closesAt) {
+              if (dayIndex >= 0) dailyEntries[dayIndex] += 1;
+              const hourIndex = Number(parts.hour) - firstHour;
+              if (hourly[hourIndex] !== undefined) hourly[hourIndex] += 1;
+            }
+          });
+          setStats({ completed, dailyEntries, sources, revenueCents, hourly, firstHour });
+          setError("");
+        }
+      } catch (loadError) {
+        if (active) setError(loadError.message || "Não foi possível carregar o dashboard.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void load();
+    const interval = window.setInterval(load, 60000);
+    return () => { active = false; window.clearInterval(interval); };
+  }, [week.start, week.end]);
+  const completedTotal = stats?.completed.reduce((sum, count) => sum + count, 0) ?? 0;
+  const entryTotal = stats ? stats.sources.online + stats.sources.in_person : 0;
+  const revenueCents = stats?.revenueCents ?? 0;
+  const netRevenueCents = Math.round(revenueCents * 0.99);
+  const maxDaily = Math.max(1, ...(stats?.completed ?? []));
+  const maxHourly = Math.max(1, ...(stats?.hourly ?? []));
+  const maxDailyEntries = Math.max(0, ...(stats?.dailyEntries ?? []));
+  const busiestDays = maxDailyEntries
+    ? weekDayNames.filter((_, index) => stats?.dailyEntries[index] === maxDailyEntries).join(" · ")
+    : "Sem movimento";
+  const maxHourlyEntries = Math.max(0, ...(stats?.hourly ?? []));
+  const busiestHours = maxHourlyEntries
+    ? stats.hourly.map((count, index) => count === maxHourlyEntries ? `${String(stats.firstHour + index).padStart(2, "0")}h` : null).filter(Boolean).join(" · ")
+    : "Sem movimento";
+  return (
+    <main className="page weekly-dashboard-page">
+      <AdminSubnav />
+      <div className="admin-heading">
+        <div><span className="overline">ÁREA DO PROPRIETÁRIO · {email}</span><h1>Dashboard semanal</h1><p>Semana de {week.label} · horário de Brasília</p></div>
+        <button type="button" className="secondary-button signout-button" onClick={onSignOut}>Sair</button>
+      </div>
+      {error && <div className="auth-error form-message">{error}</div>}
+      <section className="panel weekly-revenue-panel" aria-label="Arrecadação semanal">
+        <span className="overline">ARRECADAÇÃO NA FILA</span>
+        <div className="weekly-revenue-values">
+          <div className="weekly-revenue-value">
+            <span>Total arrecadado</span>
+            <strong>{loading ? "…" : formatMoney(revenueCents)}</strong>
+            <small>Pix de entrada confirmados nesta semana</small>
+          </div>
+          <div className="weekly-revenue-value is-net">
+            <span>Estimativa após taxa</span>
+            <strong>{loading ? "…" : formatMoney(netRevenueCents)}</strong>
+            <small>Após estimativa de 1% da taxa do Mercado Pago</small>
+          </div>
+        </div>
+      </section>
+      <section className="weekly-peak-grid" aria-label="Picos de movimento na semana">
+        <div className="panel weekly-peak-card is-day">
+          <span className="overline">DIA COM MAIS ENTRADAS</span>
+          <strong>{loading ? "…" : busiestDays}</strong>
+          <small>{loading ? "" : `${maxDailyEntries} ${maxDailyEntries === 1 ? "pessoa entrou" : "pessoas entraram"} na fila`}</small>
+        </div>
+        <div className="panel weekly-peak-card is-hour">
+          <span className="overline">HORÁRIO DE PICO</span>
+          <strong>{loading ? "…" : busiestHours}</strong>
+          <small>{loading ? "" : `${maxHourlyEntries} ${maxHourlyEntries === 1 ? "entrada" : "entradas"} na hora de maior movimento`}</small>
+        </div>
+      </section>
+      <div className="weekly-dashboard-grid">
+        <section className="panel weekly-chart-panel">
+          <div className="weekly-panel-heading"><div><span className="overline">ATENDIMENTOS</span><h2>Clientes atendidos por dia</h2></div><strong className="weekly-total">{loading ? "…" : completedTotal}<small>na semana</small></strong></div>
+          <div className="weekly-bars" role="img" aria-label={`Atendimentos concluídos de segunda a domingo: ${weekDayNames.map((day, index) => `${day} ${stats?.completed[index] ?? 0}`).join(", ")}`}>
+            {weekDayNames.map((day, index) => {
+              const count = stats?.completed[index] ?? 0;
+              return <div className="weekly-bar-column" key={day}><span className="weekly-bar-value">{loading ? "" : count}</span><div className="weekly-bar-track"><div className="weekly-bar-fill" style={{ height: `${count ? Math.max(7, (count / maxDaily) * 100) : 0}%` }} /></div><span className="weekly-bar-day">{day}</span></div>;
+            })}
+          </div>
+          <p className="weekly-chart-note">Contabiliza atendimentos concluídos em cada dia.</p>
+        </section>
+        <section className="panel weekly-chart-panel">
+          <div className="weekly-panel-heading"><div><span className="overline">ORIGEM DAS ENTRADAS</span><h2>Como os clientes entraram</h2></div><strong className="weekly-total">{loading ? "…" : entryTotal}<small>na semana</small></strong></div>
+          <div className="weekly-source-list">
+            {[{ key: "online", label: "Online", className: "online" }, { key: "in_person", label: "Presencial", className: "in-person" }].map((source) => {
+              const count = stats?.sources[source.key] ?? 0;
+              const percent = entryTotal ? Math.round((count / entryTotal) * 100) : 0;
+              return <div className="weekly-source-row" key={source.key}><div className="weekly-source-label"><strong>{source.label}</strong><span>{loading ? "…" : `${count} ${count === 1 ? "pessoa" : "pessoas"}`}<small>{loading ? "" : ` · ${percent}%`}</small></span></div><div className="weekly-source-track"><div className={`weekly-source-fill is-${source.className}`} style={{ width: `${percent}%` }} /></div></div>;
+            })}
+          </div>
+          <p className="weekly-chart-note">Novas entradas registradas nesta semana.</p>
+        </section>
+      </div>
+      <section className="panel weekly-chart-panel hourly-chart-panel">
+        <div className="weekly-panel-heading"><div><span className="overline">MOVIMENTO NA FILA</span><h2>Entradas por hora na semana</h2></div><strong className="weekly-total">{loading ? "…" : stats?.hourly.reduce((sum, count) => sum + count, 0) ?? 0}<small>no expediente</small></strong></div>
+        {stats?.hourly.length ? (
+          <div className="hourly-chart-scroll">
+            <div className="hourly-bars" style={{ gridTemplateColumns: `repeat(${stats.hourly.length}, minmax(36px, 1fr))`, minWidth: `max(100%, ${stats.hourly.length * 36}px)` }} role="img" aria-label={`Entradas na fila por hora durante a semana: ${stats.hourly.map((count, index) => `${stats.firstHour + index} horas, ${count} pessoas`).join(", ")}`}>
+              {stats.hourly.map((count, index) => <div className="weekly-bar-column hourly-bar-column" key={stats.firstHour + index}><span className="weekly-bar-value">{loading ? "" : count}</span><div className="weekly-bar-track"><div className="weekly-bar-fill" style={{ height: `${count ? Math.max(7, (count / maxHourly) * 100) : 0}%` }} /></div><span className="weekly-bar-day">{String(stats.firstHour + index).padStart(2, "0")}h</span></div>)}
+            </div>
+          </div>
+        ) : <p className="empty-list">Nenhum horário de atendimento configurado.</p>}
+        <p className="weekly-chart-note">Total de pessoas que entraram na fila em cada hora, somado de segunda a domingo e considerando o expediente de cada dia.</p>
+      </section>
+      {signOutError && <p className="auth-error">{signOutError}</p>}
+    </main>
+  );
+}
+
+function BarberHero() {
+  const [hours, setHours] = useState(businessDays);
   const [clock, setClock] = useState(() => new Date());
   useEffect(() => {
     if (!isSupabaseConfigured) return undefined;
@@ -379,15 +573,12 @@ function BarberHero() {
       .then((savedHours) => {
         if (active && savedHours.length)
           setHours(
-            savedHours
-              .map((day) => ({
-                ...day,
-                name:
-                  businessDays.find(
-                    (item) => item.day_of_week === day.day_of_week
-                  )?.name ?? "",
-              }))
-              .filter((day) => [2, 3, 4, 5, 6, 0].includes(day.day_of_week))
+            businessDays.map((defaultDay) => ({
+              ...defaultDay,
+              ...(savedHours.find(
+                (day) => Number(day.day_of_week) === defaultDay.day_of_week
+              ) ?? {}),
+            }))
           );
       })
       .catch(() => {});
@@ -472,7 +663,7 @@ function BarberHero() {
               <div
                 className={`hours-day ${isToday ? "is-today" : ""} ${
                   openNow ? "is-open-now" : ""
-                }`}
+                } ${!day.is_open ? "is-closed" : ""}`}
                 key={day.day_of_week}
               >
                 <strong>{day.name}</strong>
@@ -482,14 +673,19 @@ function BarberHero() {
                         0,
                         5
                       )}`
-                    : "Fechado"}
+                    : ""}
                 </span>
-                {isToday && (
+                {!day.is_open ? (
+                  <small className="hours-live-status is-closed">
+                    <i />
+                    Fechado
+                  </small>
+                ) : isToday ? (
                   <small className="hours-live-status">
                     <i />
                     {todayStatus}
                   </small>
-                )}
+                ) : null}
               </div>
             );
           })}
@@ -614,12 +810,22 @@ function DemoQueuePage() {
 
 function LivePublicQueue() {
   const location = useLocation();
-  const highlightQueueEntryId = location.state?.highlightQueueEntryId;
+  const highlightQueueEntryId =
+    location.state?.highlightQueueEntryId ||
+    window.sessionStorage.getItem("fila:lastQueueEntryId");
   const [queue, setQueue] = useState([]);
   const [servicesList, setServicesList] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [clockNow, setClockNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (location.state?.highlightQueueEntryId) {
+      window.sessionStorage.setItem(
+        "fila:lastQueueEntryId",
+        location.state.highlightQueueEntryId,
+      );
+    }
+  }, [location.state?.highlightQueueEntryId]);
   useEffect(() => {
     let active = true;
     const refresh = async () => {
@@ -663,11 +869,14 @@ function LivePublicQueue() {
       .getElementById(`queue-entry-${highlightQueueEntryId}`)
       ?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [highlightQueueEntryId, queue]);
-  const usingSample = !loading && queue.length === 0;
-  const isLive = !loading && !error && !usingSample;
-  const visibleQueue = usingSample ? samplePublicQueue : queue;
-  const current = visibleQueue.find((person) => person.status === "serving");
-  const waiting = visibleQueue.filter((person) => person.status === "waiting");
+  const isLive = !loading && !error;
+  const current = queue.find((person) => person.status === "serving");
+  const waiting = queue.filter((person) => person.status === "waiting");
+  const ownEntry = highlightQueueEntryId
+    ? queue.find(
+        (person) => person.queue_entry_id === highlightQueueEntryId,
+      )
+    : null;
   useEffect(() => {
     if (!current?.started_at) return undefined;
     const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
@@ -687,8 +896,7 @@ function LivePublicQueue() {
             <span
               className={`live-badge ${isLive ? "is-live" : "offline-badge"} ${
                 error ? "is-error" : ""
-              } ${usingSample ? "is-sample" : ""} ${
-                loading ? "is-loading" : ""
+              } ${loading ? "is-loading" : ""
               }`}
               role="status"
               aria-live="polite"
@@ -698,15 +906,61 @@ function LivePublicQueue() {
                 ? "Conexão pendente"
                 : loading
                 ? "Conectando…"
-                : usingSample
-                ? "Exemplo fictício"
-                : "Ao vivo agora"}
+                : queue.length
+                ? "Ao vivo agora"
+                : "Fila vazia"}
             </span>
           </div>
-          {usingSample && (
-            <div className="sample-queue-label">
-              DADOS FICTÍCIOS · EXEMPLO DE VISUALIZAÇÃO
-            </div>
+          {ownEntry && (
+            <section
+              className={`own-queue-status ${
+                ownEntry.status === "serving" ? "is-serving" : ""
+              }`}
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              <div className="own-queue-status-heading">
+                <span className="overline">
+                  {ownEntry.status === "serving"
+                    ? "SUA VEZ CHEGOU"
+                    : "SUA POSIÇÃO ATUAL"}
+                </span>
+                <span className="own-queue-live">
+                  <i className="live-indicator" aria-hidden="true" />
+                  Atualizado ao vivo
+                </span>
+              </div>
+              <div className="own-queue-status-details">
+                <div>
+                  <span>Posição</span>
+                  <strong>
+                    {ownEntry.status === "serving"
+                      ? "Em atendimento"
+                      : `#${ownEntry.position}`}
+                  </strong>
+                </div>
+                <div>
+                  <span>Tempo estimado</span>
+                  <strong>
+                    {ownEntry.status === "serving"
+                      ? "Atendimento em andamento"
+                      : formatWait(ownEntry.estimated_wait_minutes)}
+                  </strong>
+                </div>
+                {ownEntry.status === "waiting" && (
+                  <small>
+                    {ownEntry.people_ahead} {ownEntry.people_ahead === 1 ? "pessoa" : "pessoas"} na sua frente
+                  </small>
+                )}
+              </div>
+              {ownEntry.entry_type === "online" && (
+                <p className="own-queue-warning">
+                  Atenção: esteja na barbearia quando chegar sua vez. Se você
+                  não estiver presente, perderá o valor pago pela entrada na
+                  fila.
+                </p>
+              )}
+            </section>
           )}
           {current ? (
             <div
@@ -725,6 +979,9 @@ function LivePublicQueue() {
                 {current.queue_entry_id === highlightQueueEntryId
                   ? "VOCÊ ESTÁ SENDO ATENDIDO"
                   : "AGORA CORTANDO"}
+              </span>
+              <span className={`entry-origin-tag ${current.entry_type === "in_person" ? "is-in-person" : "is-online"}`}>
+                {current.entry_type === "in_person" ? "PRESENCIAL" : "ONLINE"}
               </span>
               {current.started_at && (
                 <div className="current-live-timing">
@@ -781,6 +1038,9 @@ function LivePublicQueue() {
                       {index === 0 && <span className="next-tag">PRÓXIMO</span>}
                     </strong>
                     <span>{person.service_name}</span>
+                    <span className={`entry-origin-tag ${person.entry_type === "in_person" ? "is-in-person" : "is-online"}`}>
+                      {person.entry_type === "in_person" ? "PRESENCIAL" : "ONLINE"}
+                    </span>
                   </div>
                   <div className="public-ahead">
                     <strong>{formatWait(person.estimated_wait_minutes)}</strong>
@@ -836,7 +1096,7 @@ function LivePublicQueue() {
 }
 
 function QueuePage() {
-  return isSupabaseConfigured ? <LivePublicQueue /> : <DemoQueuePage />;
+  return <LivePublicQueue />;
 }
 
 function JoinQueue() {
@@ -856,6 +1116,9 @@ function JoinQueue() {
   const [businessHoursLoading, setBusinessHoursLoading] = useState(
     isSupabaseConfigured
   );
+  const [queueStatusReady, setQueueStatusReady] = useState(!isSupabaseConfigured);
+  const [hasActiveCut, setHasActiveCut] = useState(false);
+  const [queueStatusError, setQueueStatusError] = useState(false);
   const [businessClock, setBusinessClock] = useState(() => new Date());
   const [selected, setSelected] = useState("");
   const [missingField, setMissingField] = useState("");
@@ -871,6 +1134,10 @@ function JoinQueue() {
   const [termsOpen, setTermsOpen] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [onlineEntryFeeCents, setOnlineEntryFeeCents] = useState(100);
+  const [chargeServicePriceAtEntry, setChargeServicePriceAtEntry] = useState(false);
+  const [onlineSettingsReady, setOnlineSettingsReady] = useState(!isSupabaseConfigured);
+  const [onlineEntriesEnabled, setOnlineEntriesEnabled] = useState(true);
+  const [onlineSettingsError, setOnlineSettingsError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState("");
   const [copied, setCopied] = useState(false);
@@ -878,6 +1145,32 @@ function JoinQueue() {
     if (!isSupabaseConfigured) return undefined;
     const timer = window.setInterval(() => setBusinessClock(new Date()), 15000);
     return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (!isSupabaseConfigured) return undefined;
+    let active = true;
+    const refreshQueueStatus = async () => {
+      try {
+        const currentQueue = await fetchPublicQueue();
+        if (!active) return;
+        setHasActiveCut(currentQueue.some((entry) => entry.status === "serving"));
+        setQueueStatusError(false);
+      } catch {
+        if (!active) return;
+        setHasActiveCut(false);
+        setQueueStatusError(true);
+      } finally {
+        if (active) setQueueStatusReady(true);
+      }
+    };
+    void refreshQueueStatus();
+    const unsubscribe = subscribeToPublicQueue(() => void refreshQueueStatus());
+    const timer = window.setInterval(() => void refreshQueueStatus(), 12000);
+    return () => {
+      active = false;
+      unsubscribe();
+      window.clearInterval(timer);
+    };
   }, []);
   useEffect(() => {
     if (!termsOpen) return undefined;
@@ -938,9 +1231,11 @@ function JoinQueue() {
     Promise.all([
       fetchActiveServices(),
       fetchPublicOnlineEntryFee(),
+      fetchPublicOnlineEntryMode(),
+      fetchPublicOnlineEntriesEnabled(),
       fetchPublicBusinessHours(),
     ])
-      .then(([items, feeCents, hours]) => {
+      .then(([items, feeCents, chargeServicePrice, entriesEnabled, hours]) => {
         if (!active) return;
         const mapped = items.map((item) => ({
           id: item.id,
@@ -951,11 +1246,17 @@ function JoinQueue() {
         setServiceOptions(mapped);
         setSelected("");
         setBusinessHours(hours);
+        setChargeServicePriceAtEntry(chargeServicePrice);
+        setOnlineEntriesEnabled(entriesEnabled);
+        setOnlineSettingsReady(true);
         if (Number.isInteger(feeCents) && feeCents > 0)
           setOnlineEntryFeeCents(feeCents);
       })
       .catch((loadError) => {
-        if (active) setMessage(loadError.message);
+        if (active) {
+          setOnlineSettingsError(true);
+          setMessage(loadError.message);
+        }
       })
       .finally(() => {
         if (active) {
@@ -1055,6 +1356,25 @@ function JoinQueue() {
       );
       return;
     }
+    if (isSupabaseConfigured && !onlineEntriesEnabled) {
+      setMessage("As entradas online estão pausadas no momento. Procure a barbearia para entrar presencialmente.");
+      return;
+    }
+    if (
+      isSupabaseConfigured &&
+      (!queueStatusReady || queueStatusError || !hasActiveCut)
+    ) {
+      setMessage(
+        queueStatusError
+          ? "Não foi possível confirmar se há um atendimento em andamento. Tente novamente em instantes."
+          : "A entrada online só fica disponível enquanto houver alguém cortando."
+      );
+      return;
+    }
+    if (isSupabaseConfigured && !onlineSettingsReady) {
+      setMessage("Não foi possível carregar as opções de cobrança. Atualize a página e tente novamente.");
+      return;
+    }
     const normalizedPhone = phone.replace(/\D/g, "");
     const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
     const missing = [
@@ -1140,6 +1460,39 @@ function JoinQueue() {
       );
       return;
     }
+    try {
+      const entriesEnabled = await fetchPublicOnlineEntriesEnabled();
+      setOnlineEntriesEnabled(entriesEnabled);
+      if (!entriesEnabled) {
+        setTermsOpen(false);
+        setMessage("As entradas online foram pausadas. Procure a barbearia para entrar presencialmente.");
+        return;
+      }
+    } catch {
+      setTermsOpen(false);
+      setMessage("Não foi possível confirmar se as entradas online estão liberadas. Tente novamente.");
+      return;
+    }
+    try {
+      const currentQueue = await fetchPublicQueue();
+      if (!currentQueue.some((entry) => entry.status === "serving")) {
+        setHasActiveCut(false);
+        setTermsOpen(false);
+        setMessage(
+          "A entrada online só fica disponível enquanto houver alguém cortando."
+        );
+        return;
+      }
+      setHasActiveCut(true);
+      setQueueStatusError(false);
+    } catch {
+      setQueueStatusError(true);
+      setTermsOpen(false);
+      setMessage(
+        "Não foi possível confirmar se há um atendimento em andamento. Tente novamente em instantes."
+      );
+      return;
+    }
     const service = serviceOptions.find((item) => item.name === selected);
     if (!service?.id) {
       setTermsOpen(false);
@@ -1149,6 +1502,14 @@ function JoinQueue() {
         servicePickerRef.current?.querySelector('input[type="radio"]')?.focus();
         servicePickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       });
+      return;
+    }
+    if (
+      chargeServicePriceAtEntry &&
+      (!Number.isInteger(service.price_cents) || service.price_cents < 1)
+    ) {
+      setTermsOpen(false);
+      setMessage("Este serviço não tem um preço válido para a cobrança na entrada.");
       return;
     }
     setSubmitting(true);
@@ -1222,6 +1583,12 @@ function JoinQueue() {
   const todaysHours = businessHours?.find(
     (day) => Number(day.day_of_week) === dayOfWeek
   );
+  const selectedService = serviceOptions.find((item) => item.name === selected);
+  const displayedEntryFeeCents = chargeServicePriceAtEntry
+    ? selectedService
+      ? Number(selectedService.price_cents ?? 0)
+      : null
+    : onlineEntryFeeCents;
   const opensAt = todaysHours?.opens_at
     ? Number(todaysHours.opens_at.slice(0, 2)) * 60 +
       Number(todaysHours.opens_at.slice(3, 5))
@@ -1409,9 +1776,15 @@ function JoinQueue() {
           </div>
           <div className="entry-fee">
             <span>Entrada online</span>
-            <strong>{formatMoney(onlineEntryFeeCents)}</strong>
+            <strong>
+              {displayedEntryFeeCents == null
+                ? "Selecione um serviço"
+                : formatMoney(displayedEntryFeeCents)}
+            </strong>
             <small>
-              Será descontada do valor final.{" "}
+              {chargeServicePriceAtEntry
+                ? "Corresponde ao preço do serviço selecionado e será descontada do valor final. "
+                : "Valor fixo, descontado do valor final. "}
               {isSupabaseConfigured
                 ? "A vaga só será criada após confirmação do pagamento."
                 : "Na prévia, nenhum pagamento é processado."}
@@ -1430,22 +1803,58 @@ function JoinQueue() {
                 : "Barbearia fechada hoje. Não é possível entrar na fila online."}
             </p>
           )}
+          {isSupabaseConfigured && !onlineEntriesEnabled && (
+            <p className="entry-hours-status is-closed" role="status">
+              Entradas online pausadas. O atendimento presencial continua disponível.
+            </p>
+          )}
+          {isSupabaseConfigured && queueStatusReady && !queueStatusError && !hasActiveCut && (
+            <p className="entry-hours-status is-closed" role="status">
+              A entrada online não é permitida sem atendimento em andamento.
+            </p>
+          )}
+          {isSupabaseConfigured && queueStatusError && (
+            <p className="entry-hours-status is-closed" role="status">
+              Não foi possível confirmar se há alguém cortando. A entrada online está bloqueada.
+            </p>
+          )}
           <button
             type="submit"
-            className="primary-button"
+            className={`primary-button ${
+              isSupabaseConfigured &&
+              (!onlineEntriesEnabled ||
+                (queueStatusReady && !queueStatusError && !hasActiveCut))
+                ? "is-online-entry-paused"
+                : ""
+            }`}
             disabled={
               submitting ||
               servicesLoading ||
+              (isSupabaseConfigured && !onlineSettingsReady) ||
+              (isSupabaseConfigured && !onlineEntriesEnabled) ||
               (isSupabaseConfigured && (businessHoursLoading || !isBusinessOpen)) ||
+              (isSupabaseConfigured && (!queueStatusReady || queueStatusError || !hasActiveCut)) ||
               payment?.status === "paid"
             }
           >
             {servicesLoading
               ? "Carregando serviços…"
+              : isSupabaseConfigured && !onlineSettingsReady
+              ? onlineSettingsError
+                ? "Cobrança indisponível"
+                : "Carregando cobrança…"
               : businessHoursLoading
               ? "Verificando horário…"
               : isSupabaseConfigured && !isBusinessOpen
               ? "Fila online fechada"
+              : isSupabaseConfigured && !queueStatusReady
+              ? "Verificando atendimento…"
+              : isSupabaseConfigured && queueStatusError
+              ? "Verificação indisponível"
+              : isSupabaseConfigured && !hasActiveCut
+              ? "NÃO PERMITIDA ENTRADA ONLINE SEM ATENDIMENTO EM ANDAMENTO"
+              : isSupabaseConfigured && !onlineEntriesEnabled
+              ? "Entradas online pausadas"
               : submitting
               ? "Preparando Pix…"
               : isSupabaseConfigured
@@ -1471,7 +1880,7 @@ function JoinQueue() {
               payment.status !== "refunded" && (
                 <>
                   <strong className="pix-amount">
-                    {formatMoney(payment.amountCents ?? onlineEntryFeeCents)}
+                    {formatMoney(payment.amountCents ?? displayedEntryFeeCents ?? onlineEntryFeeCents)}
                   </strong>
                   {payment.qrCodeBase64 && (
                     <img
@@ -1547,7 +1956,11 @@ function JoinQueue() {
             </h2>
             <div className="queue-terms-copy" id="queue-terms-description">
               <p>
-                A entrada online de <strong>{formatMoney(onlineEntryFeeCents)}</strong> será abatida do valor final do serviço. Ela não representa o pagamento integral do corte.
+                {chargeServicePriceAtEntry ? (
+                  <>A entrada online de <strong>{formatMoney(displayedEntryFeeCents)}</strong> corresponde ao preço cadastrado do serviço escolhido e será abatida integralmente desse serviço.</>
+                ) : (
+                  <>A entrada online de <strong>{formatMoney(displayedEntryFeeCents)}</strong> será abatida do valor final do serviço.</>
+                )}
               </p>
               <p>
                 Devo estar presente na barbearia quando minha vez for chamada. Se eu não estiver, perderei minha vez e o valor da entrada não será reembolsado, exceto quando a legislação aplicável determinar o contrário.
@@ -1701,7 +2114,7 @@ function OwnerLogin({ accessMessage = "" }) {
   );
 }
 
-function AdminArea({ history = false, control = false }) {
+function AdminArea({ history = false, control = false, dashboard = false, add = false }) {
   const { user, isAdmin, loading, signOut } = useAuth();
   const [error, setError] = useState("");
   if (loading)
@@ -1735,8 +2148,17 @@ function AdminArea({ history = false, control = false }) {
         signOutError={error}
       />
     );
+  if (dashboard)
+    return (
+      <WeeklyDashboard
+        email={user.email}
+        onSignOut={logout}
+        signOutError={error}
+      />
+    );
   return (
     <LiveAdminDashboard
+      add={add}
       history={history}
       email={user.email}
       onSignOut={logout}
@@ -1749,16 +2171,25 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
   const [hours, setHours] = useState(businessDays);
   const [serviceItems, setServiceItems] = useState([]);
   const [onlineEntryFee, setOnlineEntryFee] = useState("1.00");
+  const [chargeServicePriceAtEntry, setChargeServicePriceAtEntry] = useState(false);
+  const [onlineEntriesEnabled, setOnlineEntriesEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingEntryFee, setSavingEntryFee] = useState(false);
+  const [savingEntryMode, setSavingEntryMode] = useState(false);
+  const [savingOnlineEntries, setSavingOnlineEntries] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchAdminControls(), fetchPublicOnlineEntryFee()])
-      .then(([result, feeCents]) => {
+    Promise.all([
+      fetchAdminControls(),
+      fetchPublicOnlineEntryFee(),
+      fetchPublicOnlineEntryMode(),
+      fetchPublicOnlineEntriesEnabled(),
+    ])
+      .then(([result, feeCents, chargeServicePrice, entriesEnabled]) => {
         if (!active) return;
         const savedHours = new Map(
           (result?.hours ?? []).map((day) => [Number(day.day_of_week), day])
@@ -1777,6 +2208,8 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
         );
         if (Number.isInteger(feeCents) && feeCents > 0)
           setOnlineEntryFee((feeCents / 100).toFixed(2));
+        setChargeServicePriceAtEntry(chargeServicePrice);
+        setOnlineEntriesEnabled(entriesEnabled);
       })
       .catch((loadError) => {
         if (active)
@@ -1825,6 +2258,40 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
       );
     } finally {
       setSavingEntryFee(false);
+    }
+  };
+  const saveEntryMode = async () => {
+    setError("");
+    setNotice("");
+    setSavingEntryMode(true);
+    try {
+      const savedMode = await saveOnlineEntryMode(chargeServicePriceAtEntry);
+      setChargeServicePriceAtEntry(savedMode);
+      setNotice(
+        savedMode
+          ? "Cobrança pelo preço do serviço ativada para novas entradas."
+          : "Cobrança pelo preço do serviço desativada. Novas entradas usarão o valor fixo."
+      );
+    } catch (saveError) {
+      setError(saveError.message || "Não foi possível salvar a opção de cobrança.");
+    } finally {
+      setSavingEntryMode(false);
+    }
+  };
+  const toggleOnlineEntries = async (enabled) => {
+    setError("");
+    setNotice("");
+    setSavingOnlineEntries(true);
+    try {
+      const savedEnabled = await saveOnlineEntriesEnabled(enabled);
+      setOnlineEntriesEnabled(savedEnabled);
+      setNotice(savedEnabled
+        ? "Novas entradas online liberadas. O atendimento presencial segue normalmente."
+        : "Novas entradas online pausadas. A barbearia continua aberta para atendimento presencial.");
+    } catch (saveError) {
+      setError(saveError.message || "Não foi possível atualizar as entradas online.");
+    } finally {
+      setSavingOnlineEntries(false);
     }
   };
   const save = async (event) => {
@@ -1923,17 +2390,19 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
         </section>
       ) : (
         <form className="control-layout" onSubmit={save}>
-          <section className="panel control-panel">
-            <div className="control-section-heading">
-              <div>
-                <span className="overline">EXPEDIENTE</span>
-                <h2>Horários de atendimento</h2>
-              </div>
-              <p>Escolha os dias abertos e defina os horários.</p>
-            </div>
+          <details className="panel control-panel control-accordion">
+            <summary className="control-accordion-heading">
+              <span className="overline">EXPEDIENTE</span>
+              <strong>Horários de atendimento</strong>
+              <small>Escolha os dias abertos e defina os horários.</small>
+            </summary>
+            <div className="control-accordion-content">
             <div className="control-hours-grid">
               {hours.map((day) => (
-                <div className="control-day-card" key={day.day_of_week}>
+                <div
+                  className={`control-day-card ${day.is_open ? "is-open" : "is-closed"}`}
+                  key={day.day_of_week}
+                >
                   <label className="control-day-toggle">
                     <input
                       type="checkbox"
@@ -1951,8 +2420,12 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
                         })
                       }
                     />
-                    <strong>{day.name}</strong>
-                    <span>{day.is_open ? "Aberto" : "Fechado"}</span>
+                    <span className="control-day-copy">
+                      <strong>{day.name}</strong>
+                      <small className={`control-day-status ${day.is_open ? "is-open" : "is-closed"}`}>
+                        {day.is_open ? "Aberto" : "Fechado"}
+                      </small>
+                    </span>
                   </label>
                   {day.is_open && (
                     <div className="control-time-fields">
@@ -1985,17 +2458,39 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
                 </div>
               ))}
             </div>
-          </section>
-          <section className="panel control-panel">
-            <div className="control-section-heading">
-              <div>
-                <span className="overline">ENTRADA ONLINE</span>
-                <h2>Valor para entrar na fila</h2>
-              </div>
-              <p>O valor é cobrado via Pix e só vale para novos pagamentos.</p>
+            <button
+              className="primary-button control-save"
+              type="submit"
+              disabled={saving}
+            >
+              {saving ? "Salvando…" : "Salvar horários"}
+            </button>
             </div>
+          </details>
+          <details className="panel control-panel control-accordion">
+            <summary className="control-accordion-heading">
+              <span className="overline">ENTRADA ONLINE</span>
+              <strong>Valor para entrar na fila</strong>
+              <small>O valor é cobrado via Pix e só vale para novos pagamentos.</small>
+            </summary>
+            <div className="control-accordion-content">
+            <label className="control-entry-mode-toggle">
+              <input
+                type="checkbox"
+                checked={chargeServicePriceAtEntry}
+                onChange={(event) =>
+                  setChargeServicePriceAtEntry(event.target.checked)
+                }
+              />
+              <span>
+                <strong>Cobrar na entrada o preço do serviço selecionado</strong>
+                <small>
+                  Desativada, a fila online cobra apenas o valor fixo configurado abaixo.
+                </small>
+              </span>
+            </label>
             <label className="entry-fee-setting">
-              Valor da entrada (R$)
+              Valor fixo da entrada (R$)
               <input
                 type="number"
                 min="0.01"
@@ -2016,15 +2511,47 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
             >
               {savingEntryFee ? "Salvando…" : "Salvar valor da entrada"}
             </button>
-          </section>
-          <section className="panel control-panel">
-            <div className="control-section-heading">
-              <div>
-                <span className="overline">CATÁLOGO</span>
-                <h2>Serviços e duração</h2>
-              </div>
-              <p>A duração define a estimativa para quem está aguardando.</p>
+            <button
+              type="button"
+              className="secondary-button control-save"
+              onClick={() => void saveEntryMode()}
+              disabled={savingEntryMode}
+            >
+              {savingEntryMode ? "Salvando opção…" : "Salvar opção de cobrança"}
+            </button>
             </div>
+          </details>
+          <details className="panel control-panel control-accordion">
+            <summary className="control-accordion-heading">
+              <span className="overline">DISPONIBILIDADE</span>
+              <strong>Disponibilidade online</strong>
+              <small>Confira o status e controle novas entradas pela internet.</small>
+            </summary>
+            <div className="control-accordion-content">
+            <div className={`online-entry-availability ${onlineEntriesEnabled ? "is-enabled" : "is-paused"}`}>
+              <div className="online-entry-status">
+                <span className="overline">DISPONIBILIDADE</span>
+                <strong>{onlineEntriesEnabled ? "Entradas online liberadas" : "Entradas online pausadas"}</strong>
+                <p>{onlineEntriesEnabled ? "A barbearia está recebendo novas entradas pela internet." : "A fila presencial continua funcionando normalmente."}</p>
+              </div>
+              <button
+                type="button"
+                className={`online-entry-toggle ${onlineEntriesEnabled ? "pause-online" : "allow-online"}`}
+                onClick={() => void toggleOnlineEntries(!onlineEntriesEnabled)}
+                disabled={savingOnlineEntries}
+              >
+                {savingOnlineEntries ? "Atualizando…" : onlineEntriesEnabled ? "Pausar entrada online" : "Permitir entrada online"}
+              </button>
+            </div>
+            </div>
+          </details>
+          <details className="panel control-panel control-accordion">
+            <summary className="control-accordion-heading">
+              <span className="overline">CATÁLOGO</span>
+              <strong>Serviços e duração</strong>
+              <small>O preço não altera o valor fixo da entrada. Para cobrar o preço do serviço no Pix, ative a opção acima.</small>
+            </summary>
+            <div className="control-accordion-content">
             <div className="control-service-list">
               {serviceItems.map((service, index) => (
                 <article
@@ -2116,7 +2643,8 @@ function AdminControlsPage({ email, onSignOut, signOutError }) {
             >
               {saving ? "Salvando…" : "Salvar controles"}
             </button>
-          </section>
+            </div>
+          </details>
         </form>
       )}
     </main>
@@ -2172,12 +2700,7 @@ function LiveWalkInForm({ servicesList, onAdded }) {
       </label>
       <div className="service-picker walkin-service-picker">
         <span className="field-label">Escolha o serviço</span>
-        <div
-          className="service-list"
-          role="radiogroup"
-          aria-label="Escolha o serviço para a entrada presencial"
-          aria-required="true"
-        >
+        <div className="service-list" role="radiogroup" aria-label="Escolha o serviço para a entrada presencial" aria-required="true">
           {servicesList.map((service) => (
             <label
               className={`service-option ${serviceId === service.id ? "selected" : ""}`}
@@ -2193,20 +2716,13 @@ function LiveWalkInForm({ servicesList, onAdded }) {
               />
               <span className="service-option-copy">
                 <strong>{service.name}</strong>
-                <small>
-                  {service.duration_minutes} min · {formatMoney(service.price_cents)}
-                </small>
+                <small>{service.duration_minutes} min · {formatMoney(service.price_cents)}</small>
               </span>
               {serviceId === service.id && <Check size={18} aria-hidden="true" />}
             </label>
           ))}
-          {!servicesList.length && (
-            <p className="service-picker-empty">Cadastre um serviço para adicionar clientes.</p>
-          )}
+          {!servicesList.length && <p className="service-picker-empty">Cadastre um serviço para adicionar clientes.</p>}
         </div>
-      </div>
-      <div className="walkin-free">
-        Entrada presencial <strong>R$ 0,00</strong>
       </div>
       <button
         className="primary-button"
@@ -2251,7 +2767,7 @@ function ConfirmActionButton({
       >
         {children}
       </button>
-      {open && (
+      {open && createPortal(
         <div className="confirmation-backdrop">
           <section
             className="confirmation-dialog"
@@ -2281,24 +2797,127 @@ function ConfirmActionButton({
               </button>
             </div>
           </section>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );
 }
 
-function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
+function QueueMoveConfirmation({ move, onCancel, onConfirm }) {
+  const titleId = useId();
+  if (!move) return null;
+  return createPortal(
+    <div className="confirmation-backdrop">
+      <section
+        className="confirmation-dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
+        <h2 id={titleId}>Confirmar movimentação da fila?</h2>
+        <p>
+          <strong className="queue-move-client">{move.clientName}</strong> será
+          movido da posição{" "}
+          <strong className="queue-move-from">{move.fromPosition}</strong> para
+          a posição <strong className="queue-move-to">{move.toPosition}</strong>.
+          As posições dos demais clientes serão ajustadas automaticamente.
+        </p>
+        <div className="confirmation-actions">
+          <button className="secondary-button" type="button" onClick={onCancel}>
+            Cancelar
+          </button>
+          <button className="primary-button" type="button" onClick={onConfirm}>
+            Confirmar movimentação
+          </button>
+        </div>
+      </section>
+    </div>,
+    document.body
+  );
+}
+
+const HISTORY_PAGE_SIZE = 10;
+
+function HistoryPagination({ page, totalPages, totalItems, onPageChange }) {
+  if (totalItems <= HISTORY_PAGE_SIZE) return null;
+  const firstItem = (page - 1) * HISTORY_PAGE_SIZE + 1;
+  const lastItem = Math.min(page * HISTORY_PAGE_SIZE, totalItems);
+  return (
+    <nav className="history-pagination" aria-label="Paginação do histórico">
+      <span>
+        Exibindo {firstItem}–{lastItem} de {totalItems}
+      </span>
+      <div>
+        <button
+          type="button"
+          onClick={() => onPageChange(page - 1)}
+          disabled={page <= 1}
+          aria-label="Página anterior"
+        >
+          Anterior
+        </button>
+        <strong aria-live="polite">
+          Página {page} de {totalPages}
+        </strong>
+        <button
+          type="button"
+          onClick={() => onPageChange(page + 1)}
+          disabled={page >= totalPages}
+          aria-label="Próxima página"
+        >
+          Próxima
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
   const [queue, setQueue] = useState([]);
+  const [onlineAlertEnabled, setOnlineAlertEnabled] = useState(
+    readOnlineArrivalAlertPreference,
+  );
+  const [onlineEntryNotice, setOnlineEntryNotice] = useState(null);
   const [servicesList, setServicesList] = useState([]);
   const [payments, setPayments] = useState([]);
   const [clientNameFilter, setClientNameFilter] = useState("");
   const [serviceFilter, setServiceFilter] = useState("");
+  const [historyPage, setHistoryPage] = useState(1);
   const [period, setPeriod] = useState("Mês");
   const [dateFrom, setDateFrom] = useState(monthStartValue);
   const [dateTo, setDateTo] = useState(() => toDateInputValue(new Date()));
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [draggingEntryId, setDraggingEntryId] = useState(null);
+  const [dropTargetEntryId, setDropTargetEntryId] = useState(null);
+  const [pendingQueueMove, setPendingQueueMove] = useState(null);
+  const knownQueueEntryIdsRef = useRef(null);
+  const onlineAlertEnabledRef = useRef(onlineAlertEnabled);
+  const onlineEntryNoticeTimerRef = useRef(null);
+  const toggleOnlineAlert = async () => {
+    const nextEnabled = !onlineAlertEnabledRef.current;
+    onlineAlertEnabledRef.current = nextEnabled;
+    setOnlineAlertEnabled(nextEnabled);
+    try {
+      window.localStorage.setItem(onlineArrivalAlertKey, String(nextEnabled));
+    } catch {
+      // The preference stays active for the current page if storage is unavailable.
+    }
+    if (nextEnabled) await playOnlineArrivalTone();
+  };
+  useEffect(() => {
+    const syncOnlineAlertPreference = (event) => {
+      if (event.key !== onlineArrivalAlertKey) return;
+      const enabled = event.newValue === "true";
+      onlineAlertEnabledRef.current = enabled;
+      setOnlineAlertEnabled(enabled);
+    };
+    window.addEventListener("storage", syncOnlineAlertPreference);
+    return () =>
+      window.removeEventListener("storage", syncOnlineAlertPreference);
+  }, []);
   const refresh = async () => {
     try {
       const [entries, activeServices, latestPayments] = await Promise.all([
@@ -2326,6 +2945,50 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
           fetchAdminPayments(),
         ]);
         if (active) {
+          if (!history) {
+            const knownIds = knownQueueEntryIdsRef.current;
+            if (knownIds === null) {
+              knownQueueEntryIdsRef.current = new Set(
+                entries.map((entry) => entry.id),
+              );
+            } else {
+              const newOnlineEntry = entries.find(
+                (entry) =>
+                  entry.entry_type === "online" &&
+                  !knownIds.has(entry.id) &&
+                  ["waiting", "serving"].includes(entry.status),
+              );
+              if (newOnlineEntry) {
+                const waitingEntries = entries
+                  .filter((entry) => entry.status === "waiting")
+                  .sort((a, b) => a.position_order - b.position_order);
+                const waitingIndex = waitingEntries.findIndex(
+                  (entry) => entry.id === newOnlineEntry.id,
+                );
+                const position =
+                  newOnlineEntry.status === "serving"
+                    ? "em atendimento"
+                    : `na posição ${waitingIndex + (entries.some((entry) => entry.status === "serving") ? 2 : 1)}`;
+                setOnlineEntryNotice({
+                  id: newOnlineEntry.id,
+                  name: newOnlineEntry.client?.name ?? "Novo cliente",
+                  position,
+                });
+                window.clearTimeout(onlineEntryNoticeTimerRef.current);
+                onlineEntryNoticeTimerRef.current = window.setTimeout(
+                  () => setOnlineEntryNotice(null),
+                  9000,
+                );
+                if (onlineAlertEnabledRef.current) {
+                  void playOnlineArrivalTone();
+                }
+              }
+              knownQueueEntryIdsRef.current = new Set([
+                ...knownIds,
+                ...entries.map((entry) => entry.id),
+              ]);
+            }
+          }
           setQueue(entries);
           setServicesList(activeServices);
           setPayments(latestPayments);
@@ -2351,8 +3014,12 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
       active = false;
       unsubscribe();
       window.clearInterval(interval);
+      window.clearTimeout(onlineEntryNoticeTimerRef.current);
     };
   }, [history]);
+  useEffect(() => {
+    setHistoryPage(1);
+  }, [clientNameFilter, serviceFilter, period, dateFrom, dateTo]);
   const active = queue.find((entry) => entry.status === "serving");
   const waiting = queue.filter((entry) => entry.status === "waiting");
   const perform = async (operation) => {
@@ -2367,6 +3034,113 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
       setBusy(false);
     }
   };
+  const requestEntryMove = (entryId, beforeEntryId) => {
+    if (!entryId || entryId === beforeEntryId) return;
+    const currentIndex = waiting.findIndex((entry) => entry.id === entryId);
+    const beforeIndex = beforeEntryId === null
+      ? waiting.length
+      : waiting.findIndex((entry) => entry.id === beforeEntryId);
+    if (currentIndex < 0 || beforeIndex < 0) return;
+    const nextIndex = beforeEntryId === null
+      ? waiting.length - 1
+      : beforeIndex - (currentIndex < beforeIndex ? 1 : 0);
+    if (nextIndex === currentIndex) return;
+    const servingOffset = active ? 2 : 1;
+    setPendingQueueMove({
+      entryId,
+      beforeEntryId,
+      clientName: waiting[currentIndex].client?.name ?? "Cliente",
+      fromPosition: currentIndex + servingOffset,
+      toPosition: nextIndex + servingOffset,
+    });
+  };
+  const getQueueDropTargetAtPoint = (clientX, clientY) => {
+    const element = document.elementFromPoint(clientX, clientY);
+    return {
+      row: element?.closest("[data-queue-entry-id]"),
+      append: Boolean(element?.closest("[data-queue-append-target]")),
+    };
+  };
+  const beginQueueDrag = (event, entryId) => {
+    if (busy || loading || history) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDraggingEntryId(entryId);
+    setDropTargetEntryId(entryId);
+  };
+  const updateQueueDrag = (event) => {
+    if (!draggingEntryId) return;
+    const { row, append } = getQueueDropTargetAtPoint(
+      event.clientX,
+      event.clientY
+    );
+    const targetId = row?.dataset.queueEntryId;
+    setDropTargetEntryId(
+      targetId &&
+        targetId !== draggingEntryId &&
+        waiting.some((entry) => entry.id === targetId)
+        ? targetId
+        : append
+          ? "__queue_append__"
+          : null
+    );
+  };
+  const finishQueueDrag = (event) => {
+    if (!draggingEntryId) return;
+    const movingId = draggingEntryId;
+    const { row, append } = getQueueDropTargetAtPoint(
+      event.clientX,
+      event.clientY
+    );
+    const targetId = row?.dataset.queueEntryId;
+    setDraggingEntryId(null);
+    setDropTargetEntryId(null);
+    if (targetId && targetId !== movingId) {
+      requestEntryMove(movingId, targetId);
+    } else if (append) {
+      requestEntryMove(movingId, null);
+    }
+  };
+  const cancelQueueDrag = () => {
+    setDraggingEntryId(null);
+    setDropTargetEntryId(null);
+  };
+  const handleQueueDragKeyDown = (event, entryId) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const index = waiting.findIndex((entry) => entry.id === entryId);
+    if (index < 0) return;
+    if (event.key === "ArrowUp" && index > 0) {
+      requestEntryMove(entryId, waiting[index - 1].id);
+    } else if (event.key === "ArrowDown" && index < waiting.length - 1) {
+      requestEntryMove(entryId, waiting[index + 2]?.id ?? null);
+    }
+  };
+  if (add) {
+    return (
+      <main className="page">
+        <AdminSubnav />
+        <div className="admin-heading">
+          <div>
+            <span className="overline">ÁREA DO PROPRIETÁRIO · {email}</span>
+            <h1>Adicionar à fila</h1>
+          </div>
+          <button
+            type="button"
+            className="secondary-button signout-button"
+            onClick={onSignOut}
+          >
+            Sair
+          </button>
+        </div>
+        {error && <div className="auth-error form-message">{error}</div>}
+        <section className="panel admin-add-panel">
+          <LiveWalkInForm servicesList={servicesList} onAdded={refresh} />
+        </section>
+        {signOutError && <p className="auth-error">{signOutError}</p>}
+      </main>
+    );
+  }
   if (history) {
     const today = new Date();
     const normalizedClientName = normalizeSearch(clientNameFilter.trim());
@@ -2389,6 +3163,15 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
           : date.getFullYear() === today.getFullYear();
       return matchesClient && matchesService && matchesPeriod;
     });
+    const historyTotalPages = Math.max(
+      1,
+      Math.ceil(filtered.length / HISTORY_PAGE_SIZE),
+    );
+    const currentHistoryPage = Math.min(historyPage, historyTotalPages);
+    const paginatedHistory = filtered.slice(
+      (currentHistoryPage - 1) * HISTORY_PAGE_SIZE,
+      currentHistoryPage * HISTORY_PAGE_SIZE,
+    );
     const completed = filtered.filter((entry) => entry.status === "completed");
     const serviceTotal = completed.reduce(
       (sum, entry) => sum + (entry.service_price_cents_snapshot || 0),
@@ -2512,7 +3295,7 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
               <span>SERVIÇO</span>
               <span>DATA</span>
             </div>
-            {filtered.map((entry) => (
+            {paginatedHistory.map((entry) => (
               <div className="history-row" key={entry.id}>
                 <strong>{entry.client?.name ?? "Cliente"}</strong>
                 <span>{entry.service_name_snapshot}</span>
@@ -2527,6 +3310,12 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
               <p className="empty-list">Nenhum atendimento neste período.</p>
             )}
           </div>
+          <HistoryPagination
+            page={currentHistoryPage}
+            totalPages={historyTotalPages}
+            totalItems={filtered.length}
+            onPageChange={setHistoryPage}
+          />
         </section>
         {signOutError && <p className="auth-error">{signOutError}</p>}
       </main>
@@ -2541,6 +3330,15 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
           <h1>Fila de hoje</h1>
         </div>
         <div className="admin-heading-actions">
+          <button
+            type="button"
+            className={`online-alert-button ${onlineAlertEnabled ? "is-enabled" : ""}`}
+            aria-pressed={onlineAlertEnabled}
+            onClick={() => void toggleOnlineAlert()}
+          >
+            {onlineAlertEnabled ? <Bell size={16} /> : <BellOff size={16} />}
+            <span>{onlineAlertEnabled ? "Alerta sonoro ativo" : "Ativar alerta sonoro"}</span>
+          </button>
           <span className="connection connected">
             <i />
             Supabase conectado
@@ -2555,8 +3353,22 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
         </div>
       </div>
       {error && <div className="auth-error form-message">{error}</div>}
-      <div className="admin-layout">
-        <section className="panel admin-panel">
+      {onlineEntryNotice && (
+        <div className="online-entry-notice" role="status" aria-live="polite">
+          <Bell size={18} aria-hidden="true" />
+          <span>
+            Nova entrada <strong>ONLINE</strong>: {onlineEntryNotice.name}, {onlineEntryNotice.position}.
+          </span>
+          <button
+            type="button"
+            onClick={() => setOnlineEntryNotice(null)}
+            aria-label="Dispensar aviso de nova entrada online"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+      <section className="panel admin-panel owner-queue-panel">
           <div className="current-service admin-current">
             {loading ? (
               <>
@@ -2568,6 +3380,9 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
                 <span className="overline">EM ATENDIMENTO</span>
                 <span className="state-pill">Cortando</span>
                 <h2>{active.client?.name}</h2>
+                <span className={`entry-origin-tag admin-summary-origin ${active.entry_type === "in_person" ? "is-in-person" : "is-online"}`}>
+                  {active.entry_type === "in_person" ? "PRESENCIAL" : "ONLINE"}
+                </span>
                 <p>
                   {active.service_name_snapshot} ·{" "}
                   {active.service_duration_minutes_snapshot} min
@@ -2590,6 +3405,9 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
             {waiting[0] ? (
               <>
                 <h2>{waiting[0].client?.name}</h2>
+                <span className={`entry-origin-tag admin-summary-origin ${waiting[0].entry_type === "in_person" ? "is-in-person" : "is-online"}`}>
+                  {waiting[0].entry_type === "in_person" ? "PRESENCIAL" : "ONLINE"}
+                </span>
                 <p>
                   {waiting[0].service_name_snapshot} · posição {active ? 2 : 1}{" "}
                   · {active ? "1 pessoa" : "0 pessoas"} na frente
@@ -2607,6 +3425,11 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
               <h3>CLIENTES NA FILA</h3>
               <span>{waiting.length} aguardando</span>
             </div>
+            {waiting.length > 1 && (
+              <p className="queue-reorder-hint">
+                Segure o ícone e arraste para reorganizar a fila.
+              </p>
+            )}
             {waiting.map((entry, index) => {
               const peopleAhead = index + (active ? 1 : 0);
               const position = index + (active ? 2 : 1);
@@ -2624,22 +3447,40 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
                 <div
                   className={`admin-person-row ${
                     index === 0 ? "admin-next-row" : ""
+                  }${entry.entry_type === "online" ? " is-online-entry" : ""}${draggingEntryId === entry.id ? " is-dragging" : ""}${
+                    dropTargetEntryId === entry.id ? " is-drop-target" : ""
                   }`}
                   key={entry.id}
+                  data-queue-entry-id={entry.id}
                 >
                   <div className="admin-person-main">
+                    <button
+                      className="queue-drag-handle"
+                      type="button"
+                      aria-label={`Reordenar ${clientName} na fila`}
+                      aria-keyshortcuts="ArrowUp ArrowDown"
+                      title="Segure e arraste para mudar a posição. Use as setas do teclado para mover."
+                      disabled={busy || loading || waiting.length < 2}
+                      onPointerDown={(event) => beginQueueDrag(event, entry.id)}
+                      onPointerMove={updateQueueDrag}
+                      onPointerUp={finishQueueDrag}
+                      onPointerCancel={cancelQueueDrag}
+                      onKeyDown={(event) => handleQueueDragKeyDown(event, entry.id)}
+                    >
+                      <GripVertical size={18} aria-hidden="true" />
+                    </button>
                     <span className="admin-position">
                       {position}
                     </span>
                     <div>
                       <div className="admin-client-name">
                         <strong>{clientName}</strong>
+                        <span className={`entry-origin-tag admin-origin-tag ${entry.entry_type === "in_person" ? "is-in-person" : "is-online"}`}>
+                          {entry.entry_type === "in_person" ? "PRESENCIAL" : "ONLINE"}
+                        </span>
                       </div>
                       <span>
-                        {entry.service_name_snapshot} ·{" "}
-                        {entry.entry_type === "in_person"
-                          ? "Presencial"
-                          : "Online"}
+                        {entry.service_name_snapshot}
                       </span>
                       <small>
                         Telefone: {entry.client?.phone} · {peopleAhead}{" "}
@@ -2690,52 +3531,57 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
                 </div>
               );
             })}
+            {draggingEntryId && waiting.length > 1 && (
+              <div
+                className={`queue-append-dropzone${
+                  dropTargetEntryId === "__queue_append__" ? " is-drop-target" : ""
+                }`}
+                data-queue-append-target="true"
+              >
+                Solte aqui para colocar no fim
+              </div>
+            )}
             {!waiting.length && !loading && (
               <p className="empty-list">A fila está vazia.</p>
             )}
           </div>
-          <div className="admin-actions">
-            <button
-              className="primary-button"
-              disabled={
-                loading || busy || Boolean(active) || waiting.length === 0
-              }
-              onClick={() => void perform(startNextService)}
-            >
-              {busy ? "Atualizando…" : "Iniciar atendimento"}
-            </button>
-            <ConfirmActionButton
-              className="primary-button"
-              disabled={!active || busy}
-              title="Finalizar corte?"
-              message={
-                waiting[0]
-                  ? `O corte de ${
-                      active?.client?.name ?? "cliente atual"
-                    } será finalizado e ${
-                      waiting[0]?.client?.name
-                    } será chamado para o próximo atendimento.`
-                  : `O corte de ${
-                      active?.client?.name ?? "cliente atual"
-                    } será finalizado. Não há outro cliente aguardando.`
-              }
-              confirmLabel="Finalizar corte"
-              onConfirm={() =>
-                void perform(() => finishCurrentService(active.id))
-              }
-            >
-              {busy ? "Atualizando…" : "Finalizar corte e chamar próximo"}
-            </ConfirmActionButton>
-          </div>
-        </section>
-        <aside className="panel admin-side">
-          <LiveWalkInForm servicesList={servicesList} onAdded={refresh} />
-          <div className="demo-note">
-            Cadastro presencial gratuito. A confirmação de pagamento online será
-            processada pelo backend.
-          </div>
-        </aside>
-      </div>
+      </section>
+        <div className="admin-actions owner-queue-actions">
+          <ConfirmActionButton
+            className="primary-button"
+            disabled={!active || busy}
+            title="Finalizar corte?"
+            message={
+              waiting[0]
+                ? `O corte de ${
+                    active?.client?.name ?? "cliente atual"
+                  } será finalizado e ${
+                    waiting[0]?.client?.name
+                  } será chamado para o próximo atendimento.`
+                : `O corte de ${
+                    active?.client?.name ?? "cliente atual"
+                  } será finalizado. Não há outro cliente aguardando.`
+            }
+            confirmLabel="Finalizar corte"
+            onConfirm={() =>
+              void perform(() => finishCurrentService(active.id))
+            }
+          >
+            {busy ? "Atualizando…" : "Finalizar corte e chamar próximo"}
+          </ConfirmActionButton>
+        </div>
+      <QueueMoveConfirmation
+        move={pendingQueueMove}
+        onCancel={() => setPendingQueueMove(null)}
+        onConfirm={() => {
+          const move = pendingQueueMove;
+          setPendingQueueMove(null);
+          if (move)
+            void perform(() =>
+              reorderWaitingQueue(move.entryId, move.beforeEntryId)
+            );
+        }}
+      />
       {signOutError && <p className="auth-error">{signOutError}</p>}
     </main>
   );
@@ -2990,6 +3836,10 @@ function HistoryPage() {
   const [dateTo, setDateTo] = useState(() => toDateInputValue(new Date()));
   const [service, setService] = useState("");
   const [clientNameFilter, setClientNameFilter] = useState("");
+  const [historyPage, setHistoryPage] = useState(1);
+  useEffect(() => {
+    setHistoryPage(1);
+  }, [period, dateFrom, dateTo, service, clientNameFilter]);
   const normalizedClientName = normalizeSearch(clientNameFilter.trim());
   const today = new Date();
   const filtered = completed.filter((item) => {
@@ -3013,6 +3863,15 @@ function HistoryPage() {
       matchesPeriod
     );
   });
+  const historyTotalPages = Math.max(
+    1,
+    Math.ceil(filtered.length / HISTORY_PAGE_SIZE),
+  );
+  const currentHistoryPage = Math.min(historyPage, historyTotalPages);
+  const paginatedHistory = filtered.slice(
+    (currentHistoryPage - 1) * HISTORY_PAGE_SIZE,
+    currentHistoryPage * HISTORY_PAGE_SIZE,
+  );
   const totalAmount = filtered.reduce(
     (sum, item) => sum + (item.amountCents || 0),
     0
@@ -3117,7 +3976,7 @@ function HistoryPage() {
             <span>DATA</span>
             <span>VALOR</span>
           </div>
-          {filtered.map((item) => (
+          {paginatedHistory.map((item) => (
             <div className="history-row" key={item.id}>
               <strong>{item.name}</strong>
               <span>{item.service}</span>
@@ -3129,6 +3988,12 @@ function HistoryPage() {
             <p className="empty-list">Nenhum atendimento neste filtro.</p>
           )}
         </div>
+        <HistoryPagination
+          page={currentHistoryPage}
+          totalPages={historyTotalPages}
+          totalItems={filtered.length}
+          onPageChange={setHistoryPage}
+        />
         <div className="history-empty">
           Dados fictícios para visualização. São registros de demonstração, sem
           relação com atendimentos reais.
@@ -3235,6 +4100,8 @@ export default function App() {
           <Route path="/fila" element={<QueuePage />} />
           <Route path="/entrar-na-fila" element={<JoinQueue />} />
           <Route path="/admin" element={<AdminArea />} />
+          <Route path="/admin/adicionar" element={<AdminArea add />} />
+          <Route path="/admin/dashboard" element={<AdminArea dashboard />} />
           <Route path="/admin/historico" element={<AdminArea history />} />
           <Route path="/admin/controle" element={<AdminArea control />} />
           <Route path="/demo/admin" element={<AdminDemo />} />

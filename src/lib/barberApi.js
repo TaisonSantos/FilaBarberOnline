@@ -52,7 +52,7 @@ export async function saveAdminControls({ hours, services }) {
 
 export async function fetchPublicQueue() {
   const client = requireSupabase()
-  const { data, error } = await client.rpc('get_public_queue')
+  const { data, error } = await client.rpc('get_public_queue_with_source')
   if (error) throw error
   return data ?? []
 }
@@ -64,6 +64,20 @@ export async function fetchPublicOnlineEntryFee() {
   return Number(data)
 }
 
+export async function fetchPublicOnlineEntryMode() {
+  const client = requireSupabase()
+  const { data, error } = await client.rpc('get_public_online_entry_mode')
+  if (error) throw error
+  return Boolean(data)
+}
+
+export async function fetchPublicOnlineEntriesEnabled() {
+  const client = requireSupabase()
+  const { data, error } = await client.rpc('get_public_online_entries_enabled')
+  if (error) throw error
+  return Boolean(data)
+}
+
 export async function saveOnlineEntryFee(entryFeeCents) {
   const client = requireSupabase()
   const { data, error } = await client.rpc('admin_save_online_entry_fee', {
@@ -71,6 +85,24 @@ export async function saveOnlineEntryFee(entryFeeCents) {
   })
   if (error) throw error
   return Number(data)
+}
+
+export async function saveOnlineEntryMode(chargeServicePrice) {
+  const client = requireSupabase()
+  const { data, error } = await client.rpc('admin_save_online_entry_mode', {
+    p_charge_service_price: chargeServicePrice,
+  })
+  if (error) throw error
+  return Boolean(data)
+}
+
+export async function saveOnlineEntriesEnabled(enabled) {
+  const client = requireSupabase()
+  const { data, error } = await client.rpc('admin_save_online_entries_enabled', {
+    p_enabled: enabled,
+  })
+  if (error) throw error
+  return Boolean(data)
 }
 
 export async function fetchAdminQueue({ history = false } = {}) {
@@ -92,6 +124,38 @@ export async function fetchAdminQueue({ history = false } = {}) {
   if (clientsError) throw clientsError
   const clientsById = new Map((clients ?? []).map((record) => [record.id, record]))
   return entries.map((entry) => ({ ...entry, client: clientsById.get(entry.client_id) ?? null }))
+}
+
+export async function fetchAdminWeeklyDashboard({ start, end }) {
+  const client = requireSupabase()
+  const [entriesResult, completedResult, paidPaymentsResult] = await Promise.all([
+    client
+      .from('queue_entries')
+      .select('entry_type,created_at')
+      .gte('created_at', start)
+      .lt('created_at', end),
+    client
+      .from('queue_entries')
+      .select('completed_at,service_price_cents_snapshot')
+      .eq('status', 'completed')
+      .gte('completed_at', start)
+      .lt('completed_at', end),
+    client
+      .from('payment_transactions')
+      .select('amount_cents')
+      .eq('provider', 'mercado_pago')
+      .eq('status', 'paid')
+      .gte('paid_at', start)
+      .lt('paid_at', end),
+  ])
+  if (entriesResult.error) throw entriesResult.error
+  if (completedResult.error) throw completedResult.error
+  if (paidPaymentsResult.error) throw paidPaymentsResult.error
+  return {
+    entries: entriesResult.data ?? [],
+    completed: completedResult.data ?? [],
+    paidPayments: paidPaymentsResult.data ?? [],
+  }
 }
 
 export async function fetchAdminPayments() {
@@ -130,6 +194,16 @@ export async function removeQueueEntry(queueEntryId) {
   const client = requireSupabase()
   const { data, error } = await client.rpc('admin_remove_queue_entry', {
     p_queue_entry_id: queueEntryId,
+  })
+  if (error) throwQueueOperationError(error)
+  return data
+}
+
+export async function reorderWaitingQueue(queueEntryId, beforeQueueEntryId) {
+  const client = requireSupabase()
+  const { data, error } = await client.rpc('admin_reorder_waiting_queue', {
+    p_queue_entry_id: queueEntryId,
+    p_before_queue_entry_id: beforeQueueEntryId,
   })
   if (error) throwQueueOperationError(error)
   return data
