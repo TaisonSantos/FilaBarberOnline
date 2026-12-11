@@ -315,6 +315,43 @@ const normalizeSearch = (value) =>
     .replace(/[\u0300-\u036f]/g, "")
     .toLocaleLowerCase("pt-BR");
 const onlineEntryProfileKey = "scbarber-last-online-entry-v1";
+const lastQueueEntryKey = "fila:lastQueueEntryId";
+const queueEntryIdsKey = "fila:queueEntryIds";
+function readSavedQueueEntryIds() {
+  if (typeof window === "undefined") return [];
+  const savedIds = [];
+  try {
+    const parsedIds = JSON.parse(
+      window.localStorage.getItem(queueEntryIdsKey) ?? "[]"
+    );
+    if (Array.isArray(parsedIds)) {
+      savedIds.push(...parsedIds.filter((id) => id != null).map(String));
+    }
+  } catch {}
+  try {
+    const previousId = window.localStorage.getItem(lastQueueEntryKey);
+    if (previousId) savedIds.push(previousId);
+  } catch {}
+  try {
+    const previousSessionId = window.sessionStorage.getItem(lastQueueEntryKey);
+    if (previousSessionId) savedIds.push(previousSessionId);
+  } catch {}
+  return [...new Set(savedIds)];
+}
+function rememberQueueEntryId(queueEntryId) {
+  if (typeof window === "undefined" || queueEntryId == null) return;
+  const id = String(queueEntryId);
+  const savedIds = [...new Set([...readSavedQueueEntryIds(), id])];
+  try {
+    window.localStorage.setItem(queueEntryIdsKey, JSON.stringify(savedIds));
+  } catch {}
+  try {
+    window.localStorage.setItem(lastQueueEntryKey, id);
+  } catch {}
+  try {
+    window.sessionStorage.setItem(lastQueueEntryKey, id);
+  } catch {}
+}
 const readLastOnlineEntry = () => {
   try {
     if (typeof window === "undefined") return null;
@@ -810,21 +847,26 @@ function DemoQueuePage() {
 
 function LivePublicQueue() {
   const location = useLocation();
-  const highlightQueueEntryId =
-    location.state?.highlightQueueEntryId ||
-    window.sessionStorage.getItem("fila:lastQueueEntryId");
+  const stateQueueEntryId = location.state?.highlightQueueEntryId;
+  const rememberedQueueEntryIds = readSavedQueueEntryIds();
+  const trackedQueueEntryIds = [
+    ...new Set(
+      [...rememberedQueueEntryIds, stateQueueEntryId]
+        .filter((id) => id != null)
+        .map(String)
+    ),
+  ];
+  const trackedQueueEntryIdSet = new Set(trackedQueueEntryIds);
+  const highlightQueueEntryId = String(
+    stateQueueEntryId ?? trackedQueueEntryIds[trackedQueueEntryIds.length - 1] ?? ""
+  ) || null;
   const [queue, setQueue] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [clockNow, setClockNow] = useState(() => Date.now());
   useEffect(() => {
-    if (location.state?.highlightQueueEntryId) {
-      window.sessionStorage.setItem(
-        "fila:lastQueueEntryId",
-        location.state.highlightQueueEntryId,
-      );
-    }
-  }, [location.state?.highlightQueueEntryId]);
+    if (stateQueueEntryId != null) rememberQueueEntryId(stateQueueEntryId);
+  }, [stateQueueEntryId]);
   useEffect(() => {
     let active = true;
     const refresh = async () => {
@@ -857,7 +899,9 @@ function LivePublicQueue() {
   useEffect(() => {
     if (
       !highlightQueueEntryId ||
-      !queue.some((person) => person.queue_entry_id === highlightQueueEntryId)
+      !queue.some(
+        (person) => String(person.queue_entry_id) === highlightQueueEntryId
+      )
     )
       return;
     document
@@ -866,12 +910,13 @@ function LivePublicQueue() {
   }, [highlightQueueEntryId, queue]);
   const isLive = !loading && !error;
   const current = queue.find((person) => person.status === "serving");
+  const currentIsOwnEntry = current
+    ? trackedQueueEntryIdSet.has(String(current.queue_entry_id))
+    : false;
   const waiting = queue.filter((person) => person.status === "waiting");
-  const ownEntry = highlightQueueEntryId
-    ? queue.find(
-        (person) => person.queue_entry_id === highlightQueueEntryId,
-      )
-    : null;
+  const ownEntries = queue.filter((person) =>
+    trackedQueueEntryIdSet.has(String(person.queue_entry_id))
+  );
   useEffect(() => {
     if (!current?.started_at) return undefined;
     const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
@@ -906,8 +951,9 @@ function LivePublicQueue() {
                 : "Fila vazia"}
             </span>
           </div>
-          {ownEntry && (
+          {ownEntries.map((ownEntry) => (
             <section
+              key={String(ownEntry.queue_entry_id)}
               className={`own-queue-status ${
                 ownEntry.status === "serving" ? "is-serving" : ""
               }`}
@@ -920,6 +966,11 @@ function LivePublicQueue() {
                     ? "SUA VEZ CHEGOU"
                     : "SUA POSIÇÃO ATUAL"}
                 </span>
+                {ownEntries.length > 1 && (
+                  <span className="own-queue-person">
+                    {ownEntry.display_name}
+                  </span>
+                )}
                 <span className="own-queue-live">
                   <i className="live-indicator" aria-hidden="true" />
                   Atualizado ao vivo
@@ -949,22 +1000,22 @@ function LivePublicQueue() {
                 )}
               </div>
             </section>
-          )}
+          ))}
           {current ? (
             <div
               id={
-                current.queue_entry_id === highlightQueueEntryId
+                String(current.queue_entry_id) === highlightQueueEntryId
                   ? "queue-entry-" + current.queue_entry_id
                   : undefined
               }
               className={
-                current.queue_entry_id === highlightQueueEntryId
+                currentIsOwnEntry
                   ? "current-public is-own-queue"
                   : "current-public"
               }
             >
               <span className="overline">
-                {current.queue_entry_id === highlightQueueEntryId
+                {currentIsOwnEntry
                   ? "VOCÊ ESTÁ SENDO ATENDIDO"
                   : "AGORA CORTANDO"}
               </span>
@@ -1001,12 +1052,13 @@ function LivePublicQueue() {
           </div>
           <div className="public-list">
             {waiting.map((person, index) => {
-              const isOwnEntry =
-                person.queue_entry_id === highlightQueueEntryId;
+              const isOwnEntry = trackedQueueEntryIdSet.has(
+                String(person.queue_entry_id)
+              );
               return (
                 <div
                   id={
-                    isOwnEntry
+                    String(person.queue_entry_id) === highlightQueueEntryId
                       ? "queue-entry-" + person.queue_entry_id
                       : undefined
                   }

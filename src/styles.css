@@ -6657,6 +6657,15 @@ body {
   font-size: 10px;
   white-space: nowrap;
 }
+.own-queue-person {
+  min-width: 0;
+  overflow: hidden;
+  color: #f4d7c3;
+  font-size: 10px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .own-queue-status-details {
   justify-content: flex-start;
   flex-wrap: wrap;
@@ -6691,6 +6700,7 @@ body {
   }
   .own-queue-status-heading {
     align-items: flex-start;
+    flex-wrap: wrap;
     gap: 7px;
   }
   .own-queue-status-heading .overline {
@@ -6811,5 +6821,31 @@ body {
     min-height: 48px;
     padding: 7px 6px;
     font-size: 11px;
+  }
+}
+
+@media (max-width: 600px) {
+  body:has(.queue-section) .app-shell {
+    width: 100%;
+    max-width: none;
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+  body:has(.queue-section) .app-shell > main.home-page {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding-right: 0;
+    padding-left: 0;
+  }
+  body:has(.queue-section) .queue-section {
+    width: 100%;
+    max-width: none;
+    margin: 12px 0 0;
+    padding: 8px;
+    border-radius: 10px;
+  }
+  body:has(.queue-section) .queue-panel {
+    padding: 9px;
   }
 }
