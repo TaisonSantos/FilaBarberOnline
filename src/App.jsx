@@ -18,7 +18,6 @@ import {
 import { createPortal } from "react-dom";
 import {
   ArrowLeft,
-  ArrowUp,
   Bell,
   BellOff,
   Check,
@@ -3521,20 +3520,6 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
                         {peopleAhead}{" "}
                         {peopleAhead === 1 ? "pessoa" : "pessoas"} na frente
                       </small>
-                      {index > 0 && (
-                        <button
-                          className="queue-priority-button"
-                          type="button"
-                          title="Mover para a primeira posição entre os clientes aguardando"
-                          disabled={busy || loading}
-                          onClick={() =>
-                            requestEntryMove(entry.id, waiting[0].id)
-                          }
-                        >
-                          <ArrowUp size={13} aria-hidden="true" />
-                          <span>Colocar como próximo</span>
-                        </button>
-                      )}
                     </div>
                   </div>
                   <div className="admin-row-actions">
