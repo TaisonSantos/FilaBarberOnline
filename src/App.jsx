@@ -15,6 +15,7 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   Check,
@@ -427,8 +428,8 @@ function WeeklyDashboard({ email, onSignOut, signOutError }) {
             ? Math.max(...openDays.map((day) => Math.ceil((Number(day.closes_at.slice(0, 2)) * 60 + Number(day.closes_at.slice(3, 5))) / 60) - 1))
             : -1;
           const hourly = Array.from({ length: Math.max(0, lastHour - firstHour + 1) }, () => 0);
-          const revenueCents = result.completed.reduce(
-            (sum, entry) => sum + Number(entry.service_price_cents_snapshot || 0),
+          const revenueCents = result.paidPayments.reduce(
+            (sum, payment) => sum + Number(payment.amount_cents || 0),
             0
           );
           result.completed.forEach((entry) => {
@@ -501,12 +502,12 @@ function WeeklyDashboard({ email, onSignOut, signOutError }) {
           <div className="weekly-revenue-value">
             <span>Total arrecadado</span>
             <strong>{loading ? "…" : formatMoney(revenueCents)}</strong>
-            <small>Total dos serviços concluídos nesta semana</small>
+            <small>Pix de entrada confirmados nesta semana</small>
           </div>
           <div className="weekly-revenue-value is-net">
             <span>Estimativa após taxa</span>
             <strong>{loading ? "…" : formatMoney(netRevenueCents)}</strong>
-            <small>Após desconto estimado de 1% do Mercado Pago</small>
+            <small>Após estimativa de 1% da taxa do Mercado Pago</small>
           </div>
         </div>
       </section>
@@ -2771,7 +2772,7 @@ function ConfirmActionButton({
       >
         {children}
       </button>
-      {open && (
+      {open && createPortal(
         <div className="confirmation-backdrop">
           <section
             className="confirmation-dialog"
@@ -2801,7 +2802,8 @@ function ConfirmActionButton({
               </button>
             </div>
           </section>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

@@ -128,7 +128,7 @@ export async function fetchAdminQueue({ history = false } = {}) {
 
 export async function fetchAdminWeeklyDashboard({ start, end }) {
   const client = requireSupabase()
-  const [entriesResult, completedResult] = await Promise.all([
+  const [entriesResult, completedResult, paidPaymentsResult] = await Promise.all([
     client
       .from('queue_entries')
       .select('entry_type,created_at')
@@ -140,10 +140,22 @@ export async function fetchAdminWeeklyDashboard({ start, end }) {
       .eq('status', 'completed')
       .gte('completed_at', start)
       .lt('completed_at', end),
+    client
+      .from('payment_transactions')
+      .select('amount_cents')
+      .eq('provider', 'mercado_pago')
+      .eq('status', 'paid')
+      .gte('paid_at', start)
+      .lt('paid_at', end),
   ])
   if (entriesResult.error) throw entriesResult.error
   if (completedResult.error) throw completedResult.error
-  return { entries: entriesResult.data ?? [], completed: completedResult.data ?? [] }
+  if (paidPaymentsResult.error) throw paidPaymentsResult.error
+  return {
+    entries: entriesResult.data ?? [],
+    completed: completedResult.data ?? [],
+    paidPayments: paidPaymentsResult.data ?? [],
+  }
 }
 
 export async function fetchAdminPayments() {

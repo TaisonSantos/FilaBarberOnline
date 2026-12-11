@@ -2974,6 +2974,22 @@ body {
   .weekly-peak-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 10px; }
   .weekly-peak-card { min-height: 96px; padding: 15px 16px; }
   .weekly-bars { height: 190px; }
+  .weekly-bar-value { color: #fff2e5; }
+  .weekly-bar-day { color: #f1d5c1; }
+  .weekly-bar-track,
+  .weekly-source-track { background: #49352a; }
+  .weekly-bar-fill {
+    background: linear-gradient(180deg, #ffd49b, #f17b45);
+    box-shadow: 0 0 12px #f17b4566;
+  }
+  .weekly-source-fill.is-online {
+    background: linear-gradient(90deg, #35d982, #b4ffd0);
+    box-shadow: 0 0 10px #35d98266;
+  }
+  .weekly-source-fill.is-in-person {
+    background: linear-gradient(90deg, #ef8a49, #ffd095);
+    box-shadow: 0 0 10px #ef8a4966;
+  }
   .hourly-bars { height: 180px; gap: 6px; }
   .hourly-chart-panel { margin-top: 10px; }
   .weekly-source-list { margin-top: 28px; }
