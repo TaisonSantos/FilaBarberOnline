@@ -625,7 +625,7 @@ select {
   margin: 0;
 }
 .admin-add-panel .walkin-form > .walkin-service-picker {
-  grid-column: 1;
+  grid-column: 1 / -1;
   min-width: 0;
   margin: 0;
 }
@@ -650,8 +650,8 @@ select {
   font-size: 10px;
 }
 .admin-add-panel .walkin-form > .primary-button {
-  grid-column: 2;
-  grid-row: 2;
+  grid-column: 1 / -1;
+  grid-row: auto;
   width: 100%;
   min-height: 44px;
   margin: 0;
@@ -3983,12 +3983,15 @@ body {
 }
 @media (max-width: 650px) {
   .admin-subnav {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 3px;
   }
   .admin-subnav a {
     padding: 6px 4px;
     font-size: 11px;
+  }
+  .admin-subnav a:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
   .control-page {
     padding-top: 15px;
