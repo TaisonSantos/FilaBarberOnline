@@ -1077,6 +1077,61 @@ select {
 .admin-heading-actions .connection {
   white-space: nowrap;
 }
+.online-alert-button {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border: 1px solid #59432f;
+  border-radius: 20px;
+  background: #201710;
+  color: #f0c18b;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.online-alert-button.is-enabled {
+  border-color: #3e8c61;
+  background: #11271b;
+  color: #9fe6b8;
+}
+.online-entry-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid #3e8c61;
+  border-radius: 10px;
+  background: linear-gradient(100deg, #143323, #171311);
+  color: #d9f5e2;
+  font-size: 13px;
+}
+.online-entry-notice > svg {
+  flex: 0 0 auto;
+  color: #75d99d;
+}
+.online-entry-notice > span {
+  flex: 1;
+}
+.online-entry-notice strong {
+  color: #8de7ac;
+}
+.online-entry-notice button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: #ffffff12;
+  color: #e5f4e9;
+  cursor: pointer;
+}
 .live-admin-state {
   padding: 19px;
 }

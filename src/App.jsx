@@ -18,6 +18,8 @@ import {
 import { createPortal } from "react-dom";
 import {
   ArrowLeft,
+  Bell,
+  BellOff,
   Check,
   Clock3,
   Copy,
@@ -305,6 +307,8 @@ const monthStartValue = () => {
 };
 
 function Header() {
+  const location = useLocation();
+  const isOwnerArea = location.pathname.startsWith("/admin");
   return (
     <header className="topbar">
       <Link to="/" className="brand">
@@ -315,10 +319,12 @@ function Header() {
           SC <em>BARBER</em>
         </span>
       </Link>
-      <nav>
-        <NavLink to="/fila">Fila</NavLink>
-        <NavLink to="/entrar-na-fila">Entrar na fila</NavLink>
-      </nav>
+      {!isOwnerArea && (
+        <nav>
+          <NavLink to="/fila">Fila</NavLink>
+          <NavLink to="/entrar-na-fila">Entrar na fila</NavLink>
+        </nav>
+      )}
     </header>
   );
 }
@@ -1780,7 +1786,9 @@ function JoinQueue() {
           <button
             type="submit"
             className={`primary-button ${
-              isSupabaseConfigured && !onlineEntriesEnabled
+              isSupabaseConfigured &&
+              (!onlineEntriesEnabled ||
+                (queueStatusReady && !queueStatusError && !hasActiveCut))
                 ? "is-online-entry-paused"
                 : ""
             }`}
@@ -2832,6 +2840,8 @@ function HistoryPagination({ page, totalPages, totalItems, onPageChange }) {
 
 function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
   const [queue, setQueue] = useState([]);
+  const [onlineAlertEnabled, setOnlineAlertEnabled] = useState(false);
+  const [onlineEntryNotice, setOnlineEntryNotice] = useState(null);
   const [servicesList, setServicesList] = useState([]);
   const [payments, setPayments] = useState([]);
   const [clientNameFilter, setClientNameFilter] = useState("");
@@ -2846,6 +2856,42 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
   const [draggingEntryId, setDraggingEntryId] = useState(null);
   const [dropTargetEntryId, setDropTargetEntryId] = useState(null);
   const [pendingQueueMove, setPendingQueueMove] = useState(null);
+  const knownQueueEntryIdsRef = useRef(null);
+  const onlineAlertEnabledRef = useRef(false);
+  const audioContextRef = useRef(null);
+  const onlineEntryNoticeTimerRef = useRef(null);
+  const playOnlineArrivalTone = async () => {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    try {
+      const audioContext =
+        audioContextRef.current ?? new AudioContextClass();
+      audioContextRef.current = audioContext;
+      if (audioContext.state === "suspended") await audioContext.resume();
+      [880, 1174].forEach((frequency, index) => {
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        const startAt = audioContext.currentTime + index * 0.18;
+        oscillator.type = "sine";
+        oscillator.frequency.value = frequency;
+        gain.gain.setValueAtTime(0.0001, startAt);
+        gain.gain.exponentialRampToValueAtTime(0.16, startAt + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.32);
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+        oscillator.start(startAt);
+        oscillator.stop(startAt + 0.34);
+      });
+    } catch {
+      // The visual notification still identifies the entry if sound is blocked.
+    }
+  };
+  const toggleOnlineAlert = async () => {
+    const nextEnabled = !onlineAlertEnabledRef.current;
+    onlineAlertEnabledRef.current = nextEnabled;
+    setOnlineAlertEnabled(nextEnabled);
+    if (nextEnabled) await playOnlineArrivalTone();
+  };
   const refresh = async () => {
     try {
       const [entries, activeServices, latestPayments] = await Promise.all([
@@ -2873,6 +2919,50 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
           fetchAdminPayments(),
         ]);
         if (active) {
+          if (!history) {
+            const knownIds = knownQueueEntryIdsRef.current;
+            if (knownIds === null) {
+              knownQueueEntryIdsRef.current = new Set(
+                entries.map((entry) => entry.id),
+              );
+            } else {
+              const newOnlineEntry = entries.find(
+                (entry) =>
+                  entry.entry_type === "online" &&
+                  !knownIds.has(entry.id) &&
+                  ["waiting", "serving"].includes(entry.status),
+              );
+              if (newOnlineEntry) {
+                const waitingEntries = entries
+                  .filter((entry) => entry.status === "waiting")
+                  .sort((a, b) => a.position_order - b.position_order);
+                const waitingIndex = waitingEntries.findIndex(
+                  (entry) => entry.id === newOnlineEntry.id,
+                );
+                const position =
+                  newOnlineEntry.status === "serving"
+                    ? "em atendimento"
+                    : `na posição ${waitingIndex + (entries.some((entry) => entry.status === "serving") ? 2 : 1)}`;
+                setOnlineEntryNotice({
+                  id: newOnlineEntry.id,
+                  name: newOnlineEntry.client?.name ?? "Novo cliente",
+                  position,
+                });
+                window.clearTimeout(onlineEntryNoticeTimerRef.current);
+                onlineEntryNoticeTimerRef.current = window.setTimeout(
+                  () => setOnlineEntryNotice(null),
+                  9000,
+                );
+                if (onlineAlertEnabledRef.current) {
+                  void playOnlineArrivalTone();
+                }
+              }
+              knownQueueEntryIdsRef.current = new Set([
+                ...knownIds,
+                ...entries.map((entry) => entry.id),
+              ]);
+            }
+          }
           setQueue(entries);
           setServicesList(activeServices);
           setPayments(latestPayments);
@@ -2898,6 +2988,7 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
       active = false;
       unsubscribe();
       window.clearInterval(interval);
+      window.clearTimeout(onlineEntryNoticeTimerRef.current);
     };
   }, [history]);
   useEffect(() => {
@@ -3213,6 +3304,15 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
           <h1>Fila de hoje</h1>
         </div>
         <div className="admin-heading-actions">
+          <button
+            type="button"
+            className={`online-alert-button ${onlineAlertEnabled ? "is-enabled" : ""}`}
+            aria-pressed={onlineAlertEnabled}
+            onClick={() => void toggleOnlineAlert()}
+          >
+            {onlineAlertEnabled ? <Bell size={16} /> : <BellOff size={16} />}
+            <span>{onlineAlertEnabled ? "Alerta sonoro ativo" : "Ativar alerta sonoro"}</span>
+          </button>
           <span className="connection connected">
             <i />
             Supabase conectado
@@ -3227,6 +3327,21 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
         </div>
       </div>
       {error && <div className="auth-error form-message">{error}</div>}
+      {onlineEntryNotice && (
+        <div className="online-entry-notice" role="status" aria-live="polite">
+          <Bell size={18} aria-hidden="true" />
+          <span>
+            Nova entrada <strong>ONLINE</strong>: {onlineEntryNotice.name}, {onlineEntryNotice.position}.
+          </span>
+          <button
+            type="button"
+            onClick={() => setOnlineEntryNotice(null)}
+            aria-label="Dispensar aviso de nova entrada online"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
       <section className="panel admin-panel owner-queue-panel">
           <div className="current-service admin-current">
             {loading ? (
