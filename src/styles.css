@@ -1122,6 +1122,9 @@ select {
   font-size: 13px;
   line-height: 1.55;
 }
+.queue-move-client { color: #ffc083; }
+.queue-move-from { color: #ff837e; }
+.queue-move-to { color: #65dfa0; }
 .confirmation-actions {
   display: flex;
   gap: 10px;
@@ -6255,7 +6258,7 @@ body {
   margin: 0 0 7px;
 }
 .service-picker .service-list {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 .service-picker .service-option {
@@ -6440,7 +6443,7 @@ body {
     margin-top: 8px;
   }
   .service-picker .service-list {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .service-picker .service-option {
     min-height: 62px;
@@ -6713,8 +6716,8 @@ body {
   z-index: 80;
   left: 50%;
   bottom: max(12px, env(safe-area-inset-bottom));
-  width: min(calc(100vw - 28px), 520px);
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(calc(100vw - 28px), 430px);
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 9px;
   transform: translateX(-50%);

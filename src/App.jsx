@@ -53,7 +53,6 @@ import {
   saveOnlineEntryFee,
   saveOnlineEntryMode,
   saveOnlineEntriesEnabled,
-  startNextService,
   subscribeToPublicQueue,
 } from "./lib/barberApi";
 
@@ -168,45 +167,6 @@ const demoQueue = [
     duration: 35,
     source: "Online",
     status: "waiting",
-  },
-];
-const samplePublicQueue = [
-  {
-    queue_entry_id: "sample-serving",
-    status: "serving",
-    display_name: "João Silva",
-    service_name: "Cabelo + barba",
-    entry_type: "in_person",
-    started_at: Date.now() - 16 * 60000,
-  },
-  {
-    queue_entry_id: "sample-1",
-    status: "waiting",
-    display_name: "Carlos Souza",
-    service_name: "Cabelo",
-    entry_type: "in_person",
-    position: 1,
-    people_ahead: 1,
-    estimated_wait_minutes: 14,
-  },
-  {
-    queue_entry_id: "sample-2",
-    status: "waiting",
-    display_name: "Marcos Santos",
-    service_name: "Cabelo + barba + sobrancelha",
-    entry_type: "online",
-    position: 2,
-    people_ahead: 2,
-    estimated_wait_minutes: 39,
-  },
-  {
-    queue_entry_id: "sample-3",
-    status: "waiting",
-    display_name: "Rafael Lima",
-    service_name: "Pezinho",
-    position: 3,
-    people_ahead: 3,
-    estimated_wait_minutes: 74,
   },
 ];
 const createDemoHistory = () => {
@@ -868,13 +828,11 @@ function LivePublicQueue() {
       .getElementById(`queue-entry-${highlightQueueEntryId}`)
       ?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [highlightQueueEntryId, queue]);
-  const usingSample = !loading && queue.length === 0;
-  const isLive = !loading && !error && !usingSample;
-  const visibleQueue = usingSample ? samplePublicQueue : queue;
-  const current = visibleQueue.find((person) => person.status === "serving");
-  const waiting = visibleQueue.filter((person) => person.status === "waiting");
+  const isLive = !loading && !error;
+  const current = queue.find((person) => person.status === "serving");
+  const waiting = queue.filter((person) => person.status === "waiting");
   const ownEntry = highlightQueueEntryId
-    ? visibleQueue.find(
+    ? queue.find(
         (person) => person.queue_entry_id === highlightQueueEntryId,
       )
     : null;
@@ -897,8 +855,7 @@ function LivePublicQueue() {
             <span
               className={`live-badge ${isLive ? "is-live" : "offline-badge"} ${
                 error ? "is-error" : ""
-              } ${usingSample ? "is-sample" : ""} ${
-                loading ? "is-loading" : ""
+              } ${loading ? "is-loading" : ""
               }`}
               role="status"
               aria-live="polite"
@@ -908,16 +865,11 @@ function LivePublicQueue() {
                 ? "Conexão pendente"
                 : loading
                 ? "Conectando…"
-                : usingSample
-                ? "Exemplo fictício"
-                : "Ao vivo agora"}
+                : queue.length
+                ? "Ao vivo agora"
+                : "Fila vazia"}
             </span>
           </div>
-          {usingSample && (
-            <div className="sample-queue-label">
-              DADOS FICTÍCIOS · EXEMPLO DE VISUALIZAÇÃO
-            </div>
-          )}
           {ownEntry && (
             <section
               className={`own-queue-status ${
@@ -1103,7 +1055,7 @@ function LivePublicQueue() {
 }
 
 function QueuePage() {
-  return isSupabaseConfigured ? <LivePublicQueue /> : <DemoQueuePage />;
+  return <LivePublicQueue />;
 }
 
 function JoinQueue() {
@@ -1817,7 +1769,7 @@ function JoinQueue() {
           )}
           {isSupabaseConfigured && queueStatusReady && !queueStatusError && !hasActiveCut && (
             <p className="entry-hours-status is-closed" role="status">
-              A entrada online fica disponível quando o proprietário iniciar um atendimento.
+              A entrada online não é permitida sem atendimento em andamento.
             </p>
           )}
           {isSupabaseConfigured && queueStatusError && (
@@ -1852,14 +1804,14 @@ function JoinQueue() {
               ? "Verificando horário…"
               : isSupabaseConfigured && !isBusinessOpen
               ? "Fila online fechada"
-              : isSupabaseConfigured && !onlineEntriesEnabled
-              ? "Entradas online pausadas"
               : isSupabaseConfigured && !queueStatusReady
               ? "Verificando atendimento…"
               : isSupabaseConfigured && queueStatusError
               ? "Verificação indisponível"
               : isSupabaseConfigured && !hasActiveCut
-              ? "Aguardando atendimento iniciar"
+              ? "NÃO PERMITIDA ENTRADA ONLINE SEM ATENDIMENTO EM ANDAMENTO"
+              : isSupabaseConfigured && !onlineEntriesEnabled
+              ? "Entradas online pausadas"
               : submitting
               ? "Preparando Pix…"
               : isSupabaseConfigured
@@ -2822,9 +2774,11 @@ function QueueMoveConfirmation({ move, onCancel, onConfirm }) {
       >
         <h2 id={titleId}>Confirmar movimentação da fila?</h2>
         <p>
-          {move.clientName} será movido da posição {move.fromPosition} para a
-          posição {move.toPosition}. As posições dos demais clientes serão
-          ajustadas automaticamente.
+          <strong className="queue-move-client">{move.clientName}</strong> será
+          movido da posição{" "}
+          <strong className="queue-move-from">{move.fromPosition}</strong> para
+          a posição <strong className="queue-move-to">{move.toPosition}</strong>.
+          As posições dos demais clientes serão ajustadas automaticamente.
         </p>
         <div className="confirmation-actions">
           <button className="secondary-button" type="button" onClick={onCancel}>
@@ -3452,15 +3406,6 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
           </div>
       </section>
         <div className="admin-actions owner-queue-actions">
-          <button
-            className="primary-button"
-            disabled={
-              loading || busy || Boolean(active) || waiting.length === 0
-            }
-            onClick={() => void perform(startNextService)}
-          >
-            {busy ? "Atualizando…" : "Iniciar atendimento"}
-          </button>
           <ConfirmActionButton
             className="primary-button"
             disabled={!active || busy}
