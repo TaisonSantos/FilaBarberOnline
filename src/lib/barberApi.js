@@ -183,7 +183,7 @@ export async function addWalkIn({ name, phone, serviceId }) {
   const client = requireSupabase()
   const { data, error } = await client.rpc('admin_add_walkin', {
     p_name: name,
-    p_phone: phone,
+    p_phone: phone?.trim() || null,
     p_service_id: serviceId,
   })
   if (error) throwQueueOperationError(error)

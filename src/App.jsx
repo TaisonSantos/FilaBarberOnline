@@ -18,6 +18,7 @@ import {
 import { createPortal } from "react-dom";
 import {
   ArrowLeft,
+  ArrowUp,
   Bell,
   BellOff,
   Check,
@@ -2722,12 +2723,11 @@ function LiveWalkInForm({ servicesList, onAdded }) {
         />
       </label>
       <label className="field-label">
-        Telefone
+        Telefone (opcional)
         <input
           value={phone}
           onChange={(event) => setPhone(event.target.value)}
           inputMode="tel"
-          required
         />
       </label>
       <div className="service-picker walkin-service-picker">
@@ -3515,9 +3515,26 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
                         {entry.service_name_snapshot}
                       </span>
                       <small>
-                        Telefone: {entry.client?.phone} · {peopleAhead}{" "}
+                        {entry.client?.phone && (
+                          <>Telefone: {entry.client.phone} · </>
+                        )}
+                        {peopleAhead}{" "}
                         {peopleAhead === 1 ? "pessoa" : "pessoas"} na frente
                       </small>
+                      {index > 0 && (
+                        <button
+                          className="queue-priority-button"
+                          type="button"
+                          title="Mover para a primeira posição entre os clientes aguardando"
+                          disabled={busy || loading}
+                          onClick={() =>
+                            requestEntryMove(entry.id, waiting[0].id)
+                          }
+                        >
+                          <ArrowUp size={13} aria-hidden="true" />
+                          <span>Colocar como próximo</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                   <div className="admin-row-actions">
@@ -3625,7 +3642,7 @@ function AddWalkIn({ onAdd }) {
   const [service, setService] = useState(services[2].name);
   const submit = (event) => {
     event.preventDefault();
-    if (!name.trim() || !phone.trim()) return;
+    if (!name.trim()) return;
     onAdd({
       name: name.trim(),
       phone: phone.replace(/\D/g, ""),
@@ -3650,13 +3667,12 @@ function AddWalkIn({ onAdd }) {
         />
       </label>
       <label className="field-label">
-        Telefone
+        Telefone (opcional)
         <input
           value={phone}
           onChange={(event) => setPhone(event.target.value)}
           placeholder="(71) 99999-9999"
           inputMode="tel"
-          required
         />
       </label>
       <div className="service-picker walkin-service-picker">

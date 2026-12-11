@@ -6179,6 +6179,32 @@ body {
   align-items: center;
   gap: 8px;
 }
+.queue-priority-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 7px;
+  padding: 5px 8px;
+  border: 1px solid #6c472d;
+  border-radius: 6px;
+  background: #21140e;
+  color: #e5a05f;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.queue-priority-button:hover:not(:disabled) {
+  border-color: #d47b32;
+  background: #2b190f;
+}
+.queue-priority-button:focus-visible {
+  outline: 2px solid #e5a05f;
+  outline-offset: 2px;
+}
+.queue-priority-button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
 .control-service-card {
   display: grid;
   gap: 12px;
