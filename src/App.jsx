@@ -2809,6 +2809,37 @@ function ConfirmActionButton({
   );
 }
 
+function QueueMoveConfirmation({ move, onCancel, onConfirm }) {
+  const titleId = useId();
+  if (!move) return null;
+  return createPortal(
+    <div className="confirmation-backdrop">
+      <section
+        className="confirmation-dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
+        <h2 id={titleId}>Confirmar movimentação da fila?</h2>
+        <p>
+          {move.clientName} será movido da posição {move.fromPosition} para a
+          posição {move.toPosition}. As posições dos demais clientes serão
+          ajustadas automaticamente.
+        </p>
+        <div className="confirmation-actions">
+          <button className="secondary-button" type="button" onClick={onCancel}>
+            Cancelar
+          </button>
+          <button className="primary-button" type="button" onClick={onConfirm}>
+            Confirmar movimentação
+          </button>
+        </div>
+      </section>
+    </div>,
+    document.body
+  );
+}
+
 const HISTORY_PAGE_SIZE = 10;
 
 function HistoryPagination({ page, totalPages, totalItems, onPageChange }) {
@@ -2860,6 +2891,7 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
   const [busy, setBusy] = useState(false);
   const [draggingEntryId, setDraggingEntryId] = useState(null);
   const [dropTargetEntryId, setDropTargetEntryId] = useState(null);
+  const [pendingQueueMove, setPendingQueueMove] = useState(null);
   const refresh = async () => {
     try {
       const [entries, activeServices, latestPayments] = await Promise.all([
@@ -2931,9 +2963,25 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
       setBusy(false);
     }
   };
-  const moveEntryBefore = (entryId, beforeEntryId) => {
+  const requestEntryMove = (entryId, beforeEntryId) => {
     if (!entryId || entryId === beforeEntryId) return;
-    void perform(() => reorderWaitingQueue(entryId, beforeEntryId));
+    const currentIndex = waiting.findIndex((entry) => entry.id === entryId);
+    const beforeIndex = beforeEntryId === null
+      ? waiting.length
+      : waiting.findIndex((entry) => entry.id === beforeEntryId);
+    if (currentIndex < 0 || beforeIndex < 0) return;
+    const nextIndex = beforeEntryId === null
+      ? waiting.length - 1
+      : beforeIndex - (currentIndex < beforeIndex ? 1 : 0);
+    if (nextIndex === currentIndex) return;
+    const servingOffset = active ? 2 : 1;
+    setPendingQueueMove({
+      entryId,
+      beforeEntryId,
+      clientName: waiting[currentIndex].client?.name ?? "Cliente",
+      fromPosition: currentIndex + servingOffset,
+      toPosition: nextIndex + servingOffset,
+    });
   };
   const getQueueDropTargetAtPoint = (clientX, clientY) => {
     const element = document.elementFromPoint(clientX, clientY);
@@ -2977,9 +3025,9 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
     setDraggingEntryId(null);
     setDropTargetEntryId(null);
     if (targetId && targetId !== movingId) {
-      moveEntryBefore(movingId, targetId);
+      requestEntryMove(movingId, targetId);
     } else if (append) {
-      moveEntryBefore(movingId, null);
+      requestEntryMove(movingId, null);
     }
   };
   const cancelQueueDrag = () => {
@@ -2992,9 +3040,9 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
     const index = waiting.findIndex((entry) => entry.id === entryId);
     if (index < 0) return;
     if (event.key === "ArrowUp" && index > 0) {
-      moveEntryBefore(entryId, waiting[index - 1].id);
+      requestEntryMove(entryId, waiting[index - 1].id);
     } else if (event.key === "ArrowDown" && index < waiting.length - 1) {
-      moveEntryBefore(entryId, waiting[index + 2]?.id ?? null);
+      requestEntryMove(entryId, waiting[index + 2]?.id ?? null);
     }
   };
   if (add) {
@@ -3436,6 +3484,18 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
             {busy ? "Atualizando…" : "Finalizar corte e chamar próximo"}
           </ConfirmActionButton>
         </div>
+      <QueueMoveConfirmation
+        move={pendingQueueMove}
+        onCancel={() => setPendingQueueMove(null)}
+        onConfirm={() => {
+          const move = pendingQueueMove;
+          setPendingQueueMove(null);
+          if (move)
+            void perform(() =>
+              reorderWaitingQueue(move.entryId, move.beforeEntryId)
+            );
+        }}
+      />
       {signOutError && <p className="auth-error">{signOutError}</p>}
     </main>
   );
