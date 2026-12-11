@@ -370,8 +370,9 @@ function AdminSubnav({ demo = false }) {
     <nav className="admin-subnav" aria-label="Navegação do proprietário">
       {!demo && <NavLink to="/admin/dashboard">Dashboard</NavLink>}
       <NavLink to={queuePath} end>
-        Fila
+        Fila de hoje
       </NavLink>
+      {!demo && <NavLink to="/admin/adicionar">Adicionar à fila</NavLink>}
       {!demo && <NavLink to="/admin/controle">Controle</NavLink>}
       <NavLink to={historyPath}>Histórico</NavLink>
     </nav>
@@ -959,6 +960,13 @@ function LivePublicQueue() {
                   </small>
                 )}
               </div>
+              {ownEntry.entry_type === "online" && (
+                <p className="own-queue-warning">
+                  Atenção: esteja na barbearia quando chegar sua vez. Se você
+                  não estiver presente, perderá o valor pago pela entrada na
+                  fila.
+                </p>
+              )}
             </section>
           )}
           {current ? (
@@ -1819,7 +1827,11 @@ function JoinQueue() {
           )}
           <button
             type="submit"
-            className="primary-button"
+            className={`primary-button ${
+              isSupabaseConfigured && !onlineEntriesEnabled
+                ? "is-online-entry-paused"
+                : ""
+            }`}
             disabled={
               submitting ||
               servicesLoading ||
@@ -2107,7 +2119,7 @@ function OwnerLogin({ accessMessage = "" }) {
   );
 }
 
-function AdminArea({ history = false, control = false, dashboard = false }) {
+function AdminArea({ history = false, control = false, dashboard = false, add = false }) {
   const { user, isAdmin, loading, signOut } = useAuth();
   const [error, setError] = useState("");
   if (loading)
@@ -2151,6 +2163,7 @@ function AdminArea({ history = false, control = false, dashboard = false }) {
     );
   return (
     <LiveAdminDashboard
+      add={add}
       history={history}
       email={user.email}
       onSignOut={logout}
@@ -2843,7 +2856,7 @@ function HistoryPagination({ page, totalPages, totalItems, onPageChange }) {
   );
 }
 
-function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
+function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
   const [queue, setQueue] = useState([]);
   const [servicesList, setServicesList] = useState([]);
   const [payments, setPayments] = useState([]);
@@ -2995,6 +3008,39 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
       moveEntryBefore(entryId, waiting[index + 2]?.id ?? null);
     }
   };
+  if (add) {
+    return (
+      <main className="page">
+        <AdminSubnav />
+        <div className="admin-heading">
+          <div>
+            <span className="overline">ÁREA DO PROPRIETÁRIO · {email}</span>
+            <h1>Adicionar à fila</h1>
+          </div>
+          <button
+            type="button"
+            className="secondary-button signout-button"
+            onClick={onSignOut}
+          >
+            Sair
+          </button>
+        </div>
+        {error && <div className="auth-error form-message">{error}</div>}
+        <section className="panel admin-add-panel">
+          <p className="admin-add-intro">
+            Cadastre aqui os clientes que chegaram presencialmente à barbearia.
+            A lista e o atendimento ficam na seção “Fila de hoje”.
+          </p>
+          <LiveWalkInForm servicesList={servicesList} onAdded={refresh} />
+          <div className="demo-note">
+            Cadastro presencial gratuito. A confirmação de pagamento online será
+            processada pelo backend.
+          </div>
+        </section>
+        {signOutError && <p className="auth-error">{signOutError}</p>}
+      </main>
+    );
+  }
   if (history) {
     const today = new Date();
     const normalizedClientName = normalizeSearch(clientNameFilter.trim());
@@ -3198,8 +3244,7 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
         </div>
       </div>
       {error && <div className="auth-error form-message">{error}</div>}
-      <div className="admin-layout">
-        <section className="panel admin-panel">
+      <section className="panel admin-panel owner-queue-panel">
           <div className="current-service admin-current">
             {loading ? (
               <>
@@ -3376,48 +3421,40 @@ function LiveAdminDashboard({ history, email, onSignOut, signOutError }) {
               <p className="empty-list">A fila está vazia.</p>
             )}
           </div>
-          <div className="admin-actions">
-            <button
-              className="primary-button"
-              disabled={
-                loading || busy || Boolean(active) || waiting.length === 0
-              }
-              onClick={() => void perform(startNextService)}
-            >
-              {busy ? "Atualizando…" : "Iniciar atendimento"}
-            </button>
-            <ConfirmActionButton
-              className="primary-button"
-              disabled={!active || busy}
-              title="Finalizar corte?"
-              message={
-                waiting[0]
-                  ? `O corte de ${
-                      active?.client?.name ?? "cliente atual"
-                    } será finalizado e ${
-                      waiting[0]?.client?.name
-                    } será chamado para o próximo atendimento.`
-                  : `O corte de ${
-                      active?.client?.name ?? "cliente atual"
-                    } será finalizado. Não há outro cliente aguardando.`
-              }
-              confirmLabel="Finalizar corte"
-              onConfirm={() =>
-                void perform(() => finishCurrentService(active.id))
-              }
-            >
-              {busy ? "Atualizando…" : "Finalizar corte e chamar próximo"}
-            </ConfirmActionButton>
-          </div>
-        </section>
-        <aside className="panel admin-side">
-          <LiveWalkInForm servicesList={servicesList} onAdded={refresh} />
-          <div className="demo-note">
-            Cadastro presencial gratuito. A confirmação de pagamento online será
-            processada pelo backend.
-          </div>
-        </aside>
-      </div>
+      </section>
+        <div className="admin-actions owner-queue-actions">
+          <button
+            className="primary-button"
+            disabled={
+              loading || busy || Boolean(active) || waiting.length === 0
+            }
+            onClick={() => void perform(startNextService)}
+          >
+            {busy ? "Atualizando…" : "Iniciar atendimento"}
+          </button>
+          <ConfirmActionButton
+            className="primary-button"
+            disabled={!active || busy}
+            title="Finalizar corte?"
+            message={
+              waiting[0]
+                ? `O corte de ${
+                    active?.client?.name ?? "cliente atual"
+                  } será finalizado e ${
+                    waiting[0]?.client?.name
+                  } será chamado para o próximo atendimento.`
+                : `O corte de ${
+                    active?.client?.name ?? "cliente atual"
+                  } será finalizado. Não há outro cliente aguardando.`
+            }
+            confirmLabel="Finalizar corte"
+            onConfirm={() =>
+              void perform(() => finishCurrentService(active.id))
+            }
+          >
+            {busy ? "Atualizando…" : "Finalizar corte e chamar próximo"}
+          </ConfirmActionButton>
+        </div>
       {signOutError && <p className="auth-error">{signOutError}</p>}
     </main>
   );
@@ -3936,6 +3973,7 @@ export default function App() {
           <Route path="/fila" element={<QueuePage />} />
           <Route path="/entrar-na-fila" element={<JoinQueue />} />
           <Route path="/admin" element={<AdminArea />} />
+          <Route path="/admin/adicionar" element={<AdminArea add />} />
           <Route path="/admin/dashboard" element={<AdminArea dashboard />} />
           <Route path="/admin/historico" element={<AdminArea history />} />
           <Route path="/admin/controle" element={<AdminArea control />} />
