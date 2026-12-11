@@ -274,6 +274,41 @@ const formatWait = (minutes) => (minutes <= 0 ? "Sua vez" : `~ ${minutes} min`);
 const formatMoney = (cents) =>
   (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const onlineQueueTermsVersion = "queue-presence-v1-2026-11-19";
+const onlineArrivalAlertKey = "scbarber-online-arrival-alert-v1";
+let onlineArrivalAudioContext = null;
+const readOnlineArrivalAlertPreference = () => {
+  try {
+    return window.localStorage.getItem(onlineArrivalAlertKey) === "true";
+  } catch {
+    return false;
+  }
+};
+async function playOnlineArrivalTone() {
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return;
+  try {
+    const audioContext =
+      onlineArrivalAudioContext ?? new AudioContextClass();
+    onlineArrivalAudioContext = audioContext;
+    if (audioContext.state === "suspended") await audioContext.resume();
+    [880, 1174].forEach((frequency, index) => {
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      const startAt = audioContext.currentTime + index * 0.18;
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, startAt);
+      gain.gain.exponentialRampToValueAtTime(0.16, startAt + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.32);
+      oscillator.connect(gain);
+      gain.connect(audioContext.destination);
+      oscillator.start(startAt);
+      oscillator.stop(startAt + 0.34);
+    });
+  } catch {
+    // The visual notification still identifies the entry if sound is blocked.
+  }
+}
 const normalizeSearch = (value) =>
   String(value ?? "")
     .normalize("NFD")
@@ -2840,7 +2875,9 @@ function HistoryPagination({ page, totalPages, totalItems, onPageChange }) {
 
 function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
   const [queue, setQueue] = useState([]);
-  const [onlineAlertEnabled, setOnlineAlertEnabled] = useState(false);
+  const [onlineAlertEnabled, setOnlineAlertEnabled] = useState(
+    readOnlineArrivalAlertPreference,
+  );
   const [onlineEntryNotice, setOnlineEntryNotice] = useState(null);
   const [servicesList, setServicesList] = useState([]);
   const [payments, setPayments] = useState([]);
@@ -2857,41 +2894,30 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
   const [dropTargetEntryId, setDropTargetEntryId] = useState(null);
   const [pendingQueueMove, setPendingQueueMove] = useState(null);
   const knownQueueEntryIdsRef = useRef(null);
-  const onlineAlertEnabledRef = useRef(false);
-  const audioContextRef = useRef(null);
+  const onlineAlertEnabledRef = useRef(onlineAlertEnabled);
   const onlineEntryNoticeTimerRef = useRef(null);
-  const playOnlineArrivalTone = async () => {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return;
-    try {
-      const audioContext =
-        audioContextRef.current ?? new AudioContextClass();
-      audioContextRef.current = audioContext;
-      if (audioContext.state === "suspended") await audioContext.resume();
-      [880, 1174].forEach((frequency, index) => {
-        const oscillator = audioContext.createOscillator();
-        const gain = audioContext.createGain();
-        const startAt = audioContext.currentTime + index * 0.18;
-        oscillator.type = "sine";
-        oscillator.frequency.value = frequency;
-        gain.gain.setValueAtTime(0.0001, startAt);
-        gain.gain.exponentialRampToValueAtTime(0.16, startAt + 0.025);
-        gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.32);
-        oscillator.connect(gain);
-        gain.connect(audioContext.destination);
-        oscillator.start(startAt);
-        oscillator.stop(startAt + 0.34);
-      });
-    } catch {
-      // The visual notification still identifies the entry if sound is blocked.
-    }
-  };
   const toggleOnlineAlert = async () => {
     const nextEnabled = !onlineAlertEnabledRef.current;
     onlineAlertEnabledRef.current = nextEnabled;
     setOnlineAlertEnabled(nextEnabled);
+    try {
+      window.localStorage.setItem(onlineArrivalAlertKey, String(nextEnabled));
+    } catch {
+      // The preference stays active for the current page if storage is unavailable.
+    }
     if (nextEnabled) await playOnlineArrivalTone();
   };
+  useEffect(() => {
+    const syncOnlineAlertPreference = (event) => {
+      if (event.key !== onlineArrivalAlertKey) return;
+      const enabled = event.newValue === "true";
+      onlineAlertEnabledRef.current = enabled;
+      setOnlineAlertEnabled(enabled);
+    };
+    window.addEventListener("storage", syncOnlineAlertPreference);
+    return () =>
+      window.removeEventListener("storage", syncOnlineAlertPreference);
+  }, []);
   const refresh = async () => {
     try {
       const [entries, activeServices, latestPayments] = await Promise.all([
