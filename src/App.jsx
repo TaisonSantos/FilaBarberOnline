@@ -814,7 +814,6 @@ function LivePublicQueue() {
     location.state?.highlightQueueEntryId ||
     window.sessionStorage.getItem("fila:lastQueueEntryId");
   const [queue, setQueue] = useState([]);
-  const [servicesList, setServicesList] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [clockNow, setClockNow] = useState(() => Date.now());
@@ -830,13 +829,9 @@ function LivePublicQueue() {
     let active = true;
     const refresh = async () => {
       try {
-        const [nextQueue, nextServices] = await Promise.all([
-          fetchPublicQueue(),
-          fetchActiveServices(),
-        ]);
+        const nextQueue = await fetchPublicQueue();
         if (active) {
           setQueue(nextQueue);
-          setServicesList(nextServices);
           setError("");
         }
       } catch (loadError) {
@@ -953,13 +948,6 @@ function LivePublicQueue() {
                   </small>
                 )}
               </div>
-              {ownEntry.entry_type === "online" && (
-                <p className="own-queue-warning">
-                  Atenção: esteja na barbearia quando chegar sua vez. Se você
-                  não estiver presente, perderá o valor pago pela entrada na
-                  fila.
-                </p>
-              )}
             </section>
           )}
           {current ? (
@@ -1072,22 +1060,6 @@ function LivePublicQueue() {
           <div className="queue-explainer">
             <Clock3 size={14} /> Atualização em tempo real e previsão aproximada
             de espera.
-          </div>
-          <div className="service-strip">
-            <strong>Serviços disponíveis</strong>
-            {servicesList.length ? (
-              servicesList.map((service) => (
-                <span key={service.id}>
-                  {service.name} · {service.duration_minutes} min
-                </span>
-              ))
-            ) : (
-              <span>
-                {isSupabaseConfigured
-                  ? "Carregando serviços…"
-                  : "Configure o Supabase para carregar os serviços."}
-              </span>
-            )}
           </div>
         </section>
       </section>
@@ -1962,7 +1934,7 @@ function JoinQueue() {
                   <>A entrada online de <strong>{formatMoney(displayedEntryFeeCents)}</strong> será abatida do valor final do serviço.</>
                 )}
               </p>
-              <p>
+              <p className="queue-terms-attendance-warning">
                 Devo estar presente na barbearia quando minha vez for chamada. Se eu não estiver, perderei minha vez e o valor da entrada não será reembolsado, exceto quando a legislação aplicável determinar o contrário.
               </p>
               <p>

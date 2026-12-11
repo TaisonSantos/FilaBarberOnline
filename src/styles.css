@@ -5584,35 +5584,51 @@ body {
   .queue-panel > .sample-queue-label {
     flex: 0 0 auto;
   }
+  .queue-panel > .own-queue-status {
+    flex: 0 0 auto;
+    margin: 4px 0;
+    padding: 9px 12px;
+    border-radius: 9px;
+  }
+  .queue-panel .own-queue-status-heading .overline {
+    font-size: 9px;
+  }
+  .queue-panel .own-queue-status-details {
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .queue-panel .own-queue-status-details > div > strong {
+    font-size: 14px;
+  }
   .queue-panel > .current-public,
   .queue-panel > .empty-current {
     flex: 0 0 auto;
-    min-height: clamp(125px, 17vh, 205px);
-    padding: clamp(16px, 1.7vw, 28px);
+    min-height: clamp(90px, 12vh, 145px);
+    padding: clamp(12px, 1.2vw, 20px);
     border-radius: 12px;
   }
   .queue-panel .current-public .overline,
   .queue-panel .empty-current .overline {
-    font-size: clamp(10px, .8vw, 13px);
+    font-size: clamp(9px, .7vw, 11px);
   }
   .queue-panel .current-public h2,
   .queue-panel .empty-current h2 {
-    margin: 12px 0 7px;
-    font-size: clamp(26px, 2.4vw, 42px);
+    margin: 7px 0 4px;
+    font-size: clamp(20px, 1.8vw, 30px);
   }
   .queue-panel .current-public p,
   .queue-panel .empty-current p {
-    font-size: clamp(15px, 1.15vw, 20px);
+    font-size: clamp(13px, .95vw, 16px);
   }
   .queue-panel .current-live-timing {
-    margin: 10px 0 4px;
+    margin: 6px 0 2px;
   }
   .queue-panel .current-live-timing .current-start,
   .queue-panel .current-elapsed {
-    font-size: clamp(12px, .9vw, 15px);
+    font-size: clamp(10px, .75vw, 12px);
   }
   .queue-panel .current-elapsed strong {
-    font-size: clamp(14px, 1.15vw, 19px);
+    font-size: clamp(12px, .9vw, 15px);
   }
   .queue-panel > .queue-list-heading {
     flex: 0 0 auto;
@@ -6446,6 +6462,15 @@ body {
 .queue-terms-copy p {
   margin: 0;
 }
+.queue-terms-copy .queue-terms-attendance-warning {
+  padding: 10px 12px;
+  border: 1px solid #a83e3e;
+  border-left: 4px solid #ef5555;
+  border-radius: 8px;
+  background: #4b1717;
+  color: #ffe5e2;
+  font-weight: 650;
+}
 .queue-terms-copy strong {
   color: #fff;
 }
@@ -6658,18 +6683,6 @@ body {
   align-self: end;
   padding-bottom: 2px;
 }
-.own-queue-warning {
-  margin: 13px 0 0;
-  padding: 10px 12px;
-  border: 1px solid #a83e3e;
-  border-left: 4px solid #ef5555;
-  border-radius: 8px;
-  background: #4b1717;
-  color: #ffe5e2;
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 1.5;
-}
 @media (max-width: 520px) {
   .own-queue-status {
     margin: 8px 0 10px;
@@ -6706,12 +6719,6 @@ body {
   }
   .own-queue-status-details small {
     grid-column: 1 / -1;
-  }
-  .own-queue-warning {
-    margin-top: 8px;
-    padding: 6px 8px;
-    font-size: 10px;
-    line-height: 1.35;
   }
 }
 .history-pagination {
