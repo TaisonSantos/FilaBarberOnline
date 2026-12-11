@@ -369,11 +369,11 @@ function AdminSubnav({ demo = false }) {
   const historyPath = demo ? "/demo/historico" : "/admin/historico";
   return (
     <nav className="admin-subnav" aria-label="Navegação do proprietário">
-      {!demo && <NavLink to="/admin/dashboard">Dashboard</NavLink>}
       <NavLink to={queuePath} end>
         Fila de hoje
       </NavLink>
       {!demo && <NavLink to="/admin/adicionar">Adicionar à fila</NavLink>}
+      {!demo && <NavLink to="/admin/dashboard">Dashboard</NavLink>}
       {!demo && <NavLink to="/admin/controle">Controle</NavLink>}
       <NavLink to={historyPath}>Histórico</NavLink>
     </nav>
