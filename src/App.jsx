@@ -270,7 +270,15 @@ function buildWhatsAppUrl(phone, message) {
   if (!/^55\d{10,11}$/.test(international)) return null;
   return `https://wa.me/${international}?text=${encodeURIComponent(message)}`;
 }
-const formatWait = (minutes) => (minutes <= 0 ? "Sua vez" : `~ ${minutes} min`);
+const formatWait = (minutes) => {
+  if (minutes <= 0) return "Sua vez";
+  if (minutes < 60) return `~ ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return `~ ${hours}h${
+    remainingMinutes ? String(remainingMinutes).padStart(2, "0") : ""
+  }`;
+};
 const formatMoney = (cents) =>
   (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const onlineQueueTermsVersion = "queue-presence-v1-2026-11-19";
