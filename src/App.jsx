@@ -388,6 +388,7 @@ const monthStartValue = () => {
 
 function Header() {
   const location = useLocation();
+  const { isAdmin } = useAuth();
   const isOwnerArea = location.pathname.startsWith("/admin");
   return (
     <header className="topbar">
@@ -403,6 +404,11 @@ function Header() {
         <nav>
           <NavLink to="/fila">Fila</NavLink>
           <NavLink to="/entrar-na-fila">Entrar na fila</NavLink>
+          {isAdmin && (
+            <NavLink to="/admin" className="owner-home-link">
+              Painel do proprietário
+            </NavLink>
+          )}
         </nav>
       )}
     </header>
@@ -3382,6 +3388,16 @@ function LiveAdminDashboard({ add, history, email, onSignOut, signOutError }) {
             Sair
           </button>
         </div>
+      </div>
+      <div className="owner-waiting-count" role="status" aria-live="polite">
+        <strong>{loading ? "—" : waiting.length}</strong>
+        <span>
+          {loading
+            ? "CARREGANDO FILA"
+            : waiting.length === 1
+              ? "PESSOA AGUARDANDO"
+              : "PESSOAS AGUARDANDO"}
+        </span>
       </div>
       {error && <div className="auth-error form-message">{error}</div>}
       {onlineEntryNotice && (
